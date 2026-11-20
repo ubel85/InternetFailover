@@ -1,9 +1,10 @@
 
 # ============================================================
-# InternetFailover v1.3.2
+# InternetFailover v1.3.3
 # Primary: Ethernet
 # Backup: USB Tethering
 # ============================================================
+
 
 # -------------------- CONFIGURATION -------------------------
 
@@ -32,10 +33,12 @@ $MutexName = "Global\InternetFailoverMutex"
 $LogDirectory = [Environment]::GetFolderPath("Desktop")
 $LogFile = Join-Path $LogDirectory "InternetFailover.log"
 
+
 # -------------------- SCRIPT VARIABLES ----------------------
 
 $script:EthernetIP = $null
 $script:EthernetIndex = $null
+
 
 # -------------------- LOGGING --------------------------------
 
@@ -79,6 +82,7 @@ function Write-Log {
     }
 }
 
+
 function Initialize-Log {
     try {
         Set-Content `
@@ -94,6 +98,7 @@ function Initialize-Log {
         return $false
     }
 }
+
 
 # -------------------- ETHERNET INITIALIZATION ----------------
 
@@ -129,6 +134,7 @@ function Initialize-Ethernet {
     return $true
 }
 
+
 # -------------------- INTERNET CHECK -------------------------
 
 function Test-PrimaryInternet {
@@ -155,7 +161,8 @@ function Test-PrimaryInternet {
     return $false
 }
 
-# -------------------- CHANGE ETHERNET METRIC -----------------
+
+# -------------------- CHANGE ETHERNET METRIC ----------------
 
 function Set-EthernetMetric {
     param(
@@ -163,11 +170,6 @@ function Set-EthernetMetric {
     )
 
     try {
-        if (-not $script:EthernetIndex) {
-            Write-Log "Ethernet interface index unavailable." "ERROR"
-            return $false
-        }
-
         Set-NetIPInterface `
             -InterfaceIndex $script:EthernetIndex `
             -AddressFamily IPv4 `
@@ -178,52 +180,48 @@ function Set-EthernetMetric {
         return $true
     }
     catch {
-        Write-Log "Metric change failed: $($_.Exception.Message)" "ERROR"
+        Write-Log "Failed to change Ethernet metric to $Metric. Error: $_" "ERROR"
         return $false
     }
 }
+
 
 # -------------------- SHOW NETWORK METRICS -------------------
 
 function Show-Metrics {
 
-    try {
-        $Interfaces = Get-NetIPInterface `
-            -AddressFamily IPv4 `
-            -ErrorAction Stop |
-            Where-Object {
-                $_.ConnectionState -eq "Connected"
-            }
-
-        foreach ($Interface in $Interfaces) {
-
-            Write-Log (
-                "Interface: {0}, Index: {1}, Metric: {2}" -f `
-                $Interface.InterfaceAlias,
-                $Interface.InterfaceIndex,
-                $Interface.InterfaceMetric
-            )
+    $Interfaces = Get-NetIPInterface `
+        -AddressFamily IPv4 `
+        -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.ConnectionState -eq "Connected"
         }
-    }
-    catch {
-        Write-Log "Unable to retrieve network metrics: $($_.Exception.Message)" "ERROR"
+
+    foreach ($Interface in $Interfaces) {
+
+        Write-Log (
+            "Interface: {0} | Index: {1} | Metric: {2}" -f
+            $Interface.InterfaceAlias,
+            $Interface.InterfaceIndex,
+            $Interface.InterfaceMetric
+        )
     }
 }
 
+
 # -------------------- MUTEX ----------------------------------
 
-$Mutex = $null
+$Mutex = New-Object System.Threading.Mutex($false, $MutexName)
+
 $MutexOwned = $false
 $LogInitialized = $false
+
 
 # -------------------- MAIN -----------------------------------
 
 try {
 
-    $Mutex = New-Object System.Threading.Mutex(
-        $false,
-        $MutexName
-    )
+    # Prevent multiple script instances
 
     try {
         $MutexOwned = $Mutex.WaitOne(0)
@@ -233,9 +231,14 @@ try {
     }
 
     if (-not $MutexOwned) {
+
         Write-Host "InternetFailover is already running." -ForegroundColor Yellow
+
         return
     }
+
+
+    # Initialize log after acquiring mutex
 
     if (-not (Initialize-Log)) {
         throw "Unable to initialize logging."
@@ -243,18 +246,17 @@ try {
 
     $LogInitialized = $true
 
-    Write-Log "========================================"
-    Write-Log "InternetFailover v1.3.2 started."
-    Write-Log "========================================"
+    Write-Log "InternetFailover v1.3.3 started." "SUCCESS"
 
-    # Initialize Ethernet and cache its parameters.
+
+    # Initialize Ethernet and cache its parameters
 
     $WaitingForEthernet = $true
 
     while (-not (Initialize-Ethernet)) {
 
         if ($WaitingForEthernet) {
-            Write-Log "Waiting for Ethernet adapter and IPv4 address..." "WARNING"
+            Write-Log "Waiting for Ethernet adapter..." "WARNING"
             $WaitingForEthernet = $false
         }
 
@@ -263,50 +265,58 @@ try {
 
     Write-Log "Ethernet initialized. IP: $script:EthernetIP | Index: $script:EthernetIndex" "SUCCESS"
 
-    # Determine initial mode.
+    Show-Metrics
 
-    $CurrentMetric = Get-NetIPInterface `
-        -InterfaceIndex $script:EthernetIndex `
-        -AddressFamily IPv4 `
-        -ErrorAction Stop |
-        Select-Object -ExpandProperty InterfaceMetric
+
+    # Determine initial mode
+
+    $CurrentMetric = (
+        Get-NetIPInterface `
+            -InterfaceIndex $script:EthernetIndex `
+            -AddressFamily IPv4
+    ).InterfaceMetric
 
     if ($CurrentMetric -ge $BackupMetric) {
 
-        $Mode = "Backup"
+        $Mode = "BACKUP"
 
         Write-Log "Initial mode: BACKUP. Ethernet metric: $CurrentMetric" "WARNING"
     }
     else {
 
-        $Mode = "Primary"
+        $Mode = "PRIMARY"
 
         Write-Log "Initial mode: PRIMARY. Ethernet metric: $CurrentMetric" "SUCCESS"
     }
 
-    Show-Metrics
+
+    # Initialize counters and state
 
     $FailureCount = 0
     $SuccessCount = 0
 
     $AdapterWasUnavailable = $false
 
-    # Indicates whether backup metric still needs to be applied.
+    # Indicates whether backup metric still needs to be applied
 
-    $BackupMetricPending = ($Mode -eq "Backup")
+    $BackupMetricPending = ($Mode -eq "BACKUP")
+
 
     # -------------------- MAIN LOOP ---------------------------
 
     while ($true) {
 
-        if ($Mode -eq "Primary") {
+        # Select check interval
+
+        if ($Mode -eq "PRIMARY") {
             Start-Sleep -Seconds $PrimaryCheckInterval
         }
         else {
             Start-Sleep -Seconds $BackupCheckInterval
         }
 
-        # Check adapter state without refreshing cached IP.
+
+        # Check adapter state without refreshing cached IP
 
         $Adapter = Get-NetAdapter `
             -Name $InterfaceEthernet `
@@ -315,34 +325,36 @@ try {
         if (-not $Adapter -or $Adapter.Status -ne "Up") {
 
             if (-not $AdapterWasUnavailable) {
+
                 Write-Log "Ethernet adapter is unavailable." "WARNING"
+
                 $AdapterWasUnavailable = $true
             }
 
-            if ($Mode -eq "Primary") {
+            if ($Mode -eq "PRIMARY") {
 
                 $FailureCount++
 
                 if ($FailureCount -ge $FailureThreshold) {
 
-                    Write-Log "Ethernet unavailable. Entering BACKUP mode." "WARNING"
+                    Write-Log "Primary connection lost: Ethernet adapter unavailable." "ERROR"
 
-                    $Mode = "Backup"
+                    $Mode = "BACKUP"
 
                     $FailureCount = 0
                     $SuccessCount = 0
 
                     $BackupMetricPending = $true
+
+                    Write-Log "Switched to BACKUP mode. Waiting for Ethernet adapter." "WARNING"
                 }
-            }
-            else {
-                $SuccessCount = 0
             }
 
             continue
         }
 
-        # Refresh cached parameters only after adapter recovery.
+
+        # Refresh cached parameters only after adapter recovery
 
         if ($AdapterWasUnavailable) {
 
@@ -354,14 +366,15 @@ try {
 
             $AdapterWasUnavailable = $false
 
-            if ($Mode -eq "Backup") {
+            if ($Mode -eq "BACKUP") {
                 $BackupMetricPending = $true
             }
         }
 
-        # Apply backup metric only when necessary.
 
-        if ($Mode -eq "Backup" -and $BackupMetricPending) {
+        # Apply backup metric when necessary
+
+        if ($Mode -eq "BACKUP" -and $BackupMetricPending) {
 
             if (Set-EthernetMetric -Metric $BackupMetric) {
 
@@ -371,11 +384,15 @@ try {
             }
         }
 
+
+        # Check primary internet connection
+
         $PrimaryAvailable = Test-PrimaryInternet
+
 
         # -------------------- PRIMARY MODE --------------------
 
-        if ($Mode -eq "Primary") {
+        if ($Mode -eq "PRIMARY") {
 
             if ($PrimaryAvailable) {
 
@@ -385,51 +402,56 @@ try {
 
                 $FailureCount++
 
-                Write-Log "Primary internet unavailable. Failure $FailureCount/$FailureThreshold" "WARNING"
-
                 if ($FailureCount -ge $FailureThreshold) {
+
+                    Write-Log "Primary internet connection lost." "ERROR"
 
                     if (Set-EthernetMetric -Metric $BackupMetric) {
 
-                        $Mode = "Backup"
+                        $Mode = "BACKUP"
 
                         $FailureCount = 0
                         $SuccessCount = 0
 
                         $BackupMetricPending = $false
 
-                        Write-Log "Switched to BACKUP mode." "WARNING"
+                        Write-Log "Switched to BACKUP mode. Ethernet metric: $BackupMetric" "SUCCESS"
+                    }
+                    else {
 
-                        Show-Metrics
+                        $FailureCount = 0
                     }
                 }
             }
         }
 
+
         # -------------------- BACKUP MODE ---------------------
 
-        elseif ($Mode -eq "Backup") {
+        elseif ($Mode -eq "BACKUP") {
 
             if ($PrimaryAvailable) {
 
                 $SuccessCount++
 
-                Write-Log "Primary internet available. Success $SuccessCount/$SuccessThreshold" "SUCCESS"
-
                 if ($SuccessCount -ge $SuccessThreshold) {
 
                     if (Set-EthernetMetric -Metric $PrimaryMetric) {
 
-                        $Mode = "Primary"
+                        $Mode = "PRIMARY"
 
                         $FailureCount = 0
                         $SuccessCount = 0
 
                         $BackupMetricPending = $false
 
-                        Write-Log "Switched to PRIMARY mode." "SUCCESS"
+                        Write-Log "Primary internet connection restored." "SUCCESS"
 
-                        Show-Metrics
+                        Write-Log "Switched to PRIMARY mode. Ethernet metric: $PrimaryMetric" "SUCCESS"
+                    }
+                    else {
+
+                        $SuccessCount = 0
                     }
                 }
             }
@@ -441,17 +463,21 @@ try {
     }
 }
 
+
 # -------------------- ERROR HANDLING -------------------------
 
 catch {
 
     if ($LogInitialized) {
+
         Write-Log "Fatal error: $_" "ERROR"
     }
     else {
+
         Write-Host "Fatal error: $_" -ForegroundColor Red
     }
 }
+
 
 # -------------------- CLEANUP --------------------------------
 
@@ -460,18 +486,12 @@ finally {
     if ($MutexOwned) {
 
         if ($LogInitialized) {
+
             Write-Log "InternetFailover stopped." "WARNING"
         }
 
-        try {
-            $Mutex.ReleaseMutex()
-        }
-        catch {
-            # Ignore mutex release errors.
-        }
+        $Mutex.ReleaseMutex()
     }
 
-    if ($Mutex) {
-        $Mutex.Dispose()
-    }
+    $Mutex.Dispose()
 }
