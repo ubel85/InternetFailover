@@ -44,9 +44,7 @@ try {
     )
 
     try {
-
         $HasMutex = $Mutex.WaitOne(0)
-
     }
     catch [System.Threading.AbandonedMutexException] {
 
@@ -57,7 +55,6 @@ try {
     }
 
     if (-not $HasMutex) {
-
         exit
     }
 
@@ -98,13 +95,119 @@ try {
             -InterfaceIndex $InterfaceIndex `
             -AddressFamily IPv4 `
             -AddressState Preferred `
-            -ErrorAction SilentlyContinue |
+            -ErrorAction Stop |
             Where-Object {
                 $_.IPAddress -notmatch '^(169\.254\.|127\.|0\.0\.0\.0$)'
             } |
             Select-Object -First 1 -ExpandProperty IPAddress
 
         return $Address
+    }
+
+    # ---------------- INITIALIZE ETHERNET ----------------
+
+    function Initialize-Ethernet {
+
+        $AdapterReady = $false
+
+        $LastWaitLog = Get-Date
+        $WaitMessageWritten = $false
+
+        while (-not $AdapterReady) {
+
+            try {
+
+                $Adapter = Get-NetAdapter `
+                    -Name $InterfaceEthernet `
+                    -ErrorAction Stop
+
+                if ($Adapter.Status -eq "Up") {
+
+                    $NewInterfaceIndex = $Adapter.ifIndex
+
+                    $NewEthernetIP = Get-EthernetIPv4 `
+                        -InterfaceIndex $NewInterfaceIndex
+
+                    if ($NewEthernetIP) {
+                        $AdapterReady = $true
+                    }
+                }
+
+            }
+            catch {
+                # Adapter is unavailable.
+            }
+
+            if (-not $AdapterReady) {
+
+                if (-not $WaitMessageWritten) {
+
+                    Write-Log "Waiting for Ethernet adapter and IPv4 address..." "WARNING"
+
+                    $WaitMessageWritten = $true
+                    $LastWaitLog = Get-Date
+                }
+                elseif (
+                    ((Get-Date) - $LastWaitLog).TotalSeconds -ge 60
+                ) {
+
+                    Write-Log "Still waiting for Ethernet adapter..." "WARNING"
+
+                    $LastWaitLog = Get-Date
+                }
+
+                Start-Sleep -Seconds $AdapterWaitInterval
+            }
+        }
+
+        return [PSCustomObject]@{
+            InterfaceIndex = $NewInterfaceIndex
+            EthernetIP     = $NewEthernetIP
+        }
+    }
+
+    # ---------------- TEST ETHERNET ADAPTER ----------------
+
+    function Test-EthernetAdapter {
+        param(
+            [int]$InterfaceIndex
+        )
+
+        try {
+
+            $Adapter = Get-NetAdapter `
+                -InterfaceIndex $InterfaceIndex `
+                -ErrorAction Stop
+
+            if (
+                $Adapter.Name -eq $InterfaceEthernet -and
+                $Adapter.Status -eq "Up"
+            ) {
+                return $true
+            }
+
+        }
+        catch {
+            # Adapter or index is unavailable.
+        }
+
+        return $false
+    }
+
+    # ---------------- SET ETHERNET METRIC ----------------
+
+    function Set-EthernetMetric {
+        param(
+            [int]$InterfaceIndex,
+            [int]$Metric
+        )
+
+        Set-NetIPInterface `
+            -InterfaceIndex $InterfaceIndex `
+            -AddressFamily IPv4 `
+            -AutomaticMetric Disabled `
+            -InterfaceMetric $Metric `
+            -ErrorAction Stop
     }
 
     # ---------------- INTERNET TEST ----------------
@@ -136,56 +239,12 @@ try {
     Write-Log "=========================================="
     Write-Log "InternetFailover started. Version $Version"
 
-    # ---------------- WAIT FOR ETHERNET ----------------
+    # ---------------- INITIALIZE ETHERNET ----------------
 
-    $AdapterReady = $false
-    $LastWaitLog = Get-Date
-    $WaitMessageWritten = $false
+    $EthernetState = Initialize-Ethernet
 
-    while (-not $AdapterReady) {
-
-        try {
-
-            $Adapter = Get-NetAdapter `
-                -Name $InterfaceEthernet `
-                -ErrorAction Stop
-
-            if ($Adapter.Status -eq "Up") {
-
-                $InterfaceIndex = $Adapter.ifIndex
-
-                $EthernetIP = Get-EthernetIPv4 `
-                    -InterfaceIndex $InterfaceIndex
-
-                if ($EthernetIP) {
-                    $AdapterReady = $true
-                }
-            }
-
-        }
-        catch {
-            # Adapter is not ready yet.
-        }
-
-        if (-not $AdapterReady) {
-
-            if (-not $WaitMessageWritten) {
-
-                Write-Log "Waiting for Ethernet adapter and IPv4 address..."
-
-                $WaitMessageWritten = $true
-                $LastWaitLog = Get-Date
-            }
-            elseif (((Get-Date) - $LastWaitLog).TotalSeconds -ge 60) {
-
-                Write-Log "Still waiting for Ethernet adapter..."
-
-                $LastWaitLog = Get-Date
-            }
-
-            Start-Sleep -Seconds $AdapterWaitInterval
-        }
-    }
+    $InterfaceIndex = $EthernetState.InterfaceIndex
+    $EthernetIP = $EthernetState.EthernetIP
 
     Write-Log "Ethernet adapter is ready."
     Write-Log "InterfaceIndex: $InterfaceIndex"
@@ -204,7 +263,8 @@ try {
         $CurrentMetric = (
             Get-NetIPInterface `
                 -InterfaceIndex $InterfaceIndex `
-                -AddressFamily IPv4
+                -AddressFamily IPv4 `
+                -ErrorAction Stop
         ).InterfaceMetric
 
         if ($CurrentMetric -eq $BackupMetric) {
@@ -219,11 +279,9 @@ try {
 
             if ($CurrentMetric -ne $PrimaryMetric) {
 
-                Set-NetIPInterface `
+                Set-EthernetMetric `
                     -InterfaceIndex $InterfaceIndex `
-                    -AddressFamily IPv4 `
-                    -InterfaceMetric $PrimaryMetric `
-                    -ErrorAction Stop
+                    -Metric $PrimaryMetric
             }
 
             Write-Log "Starting in PRIMARY mode. Metric: $PrimaryMetric"
@@ -233,7 +291,7 @@ try {
     catch {
 
         Write-Log "Metric initialization failed: $_" "ERROR"
-        exit 1
+        throw
     }
 
     # ---------------- COUNTERS ----------------
@@ -249,16 +307,47 @@ try {
 
         try {
 
-            $EthernetIP = Get-EthernetIPv4 `
-                -InterfaceIndex $InterfaceIndex
+            # Get current Ethernet IPv4 address.
 
-            $InternetAvailable = $false
+            try {
 
-            if ($EthernetIP) {
+                $EthernetIP = Get-EthernetIPv4 `
+                    -InterfaceIndex $InterfaceIndex
 
-                $InternetAvailable = Test-EthernetInternet `
-                    -SourceAddress $EthernetIP
             }
+            catch {
+                $EthernetIP = $null
+            }
+
+            # Recover Ethernet if IPv4 is unavailable.
+
+            if (-not $EthernetIP) {
+
+                Write-Log "Ethernet IPv4 unavailable. Reinitializing adapter..." "WARNING"
+
+                $FailCount = 0
+                $SuccessCount = 0
+
+                $EthernetState = Initialize-Ethernet
+
+                $InterfaceIndex = $EthernetState.InterfaceIndex
+                $EthernetIP = $EthernetState.EthernetIP
+
+                Set-EthernetMetric `
+                    -InterfaceIndex $InterfaceIndex `
+                    -Metric $(if ($UsingBackup) { $BackupMetric } else { $PrimaryMetric })
+
+                Write-Log "Ethernet recovered."
+                Write-Log "New InterfaceIndex: $InterfaceIndex"
+                Write-Log "Ethernet IPv4: $EthernetIP"
+
+                continue
+            }
+
+            # Test Ethernet connectivity.
+
+            $InternetAvailable = Test-EthernetInternet `
+                -SourceAddress $EthernetIP
 
             # ---------- INTERNET AVAILABLE ----------
 
@@ -272,11 +361,9 @@ try {
                     $SuccessCount -ge $SuccessThreshold
                 ) {
 
-                    Set-NetIPInterface `
+                    Set-EthernetMetric `
                         -InterfaceIndex $InterfaceIndex `
-                        -AddressFamily IPv4 `
-                        -InterfaceMetric $PrimaryMetric `
-                        -ErrorAction Stop
+                        -Metric $PrimaryMetric
 
                     $UsingBackup = $false
 
@@ -299,11 +386,39 @@ try {
                     $FailCount -ge $FailThreshold
                 ) {
 
-                    Set-NetIPInterface `
+                    # Verify that the Ethernet adapter is still valid.
+
+                    $AdapterAvailable = Test-EthernetAdapter `
+                        -InterfaceIndex $InterfaceIndex
+
+                    if (-not $AdapterAvailable) {
+
+                        Write-Log "Ethernet adapter unavailable. Reinitializing..." "WARNING"
+
+                        $FailCount = 0
+                        $SuccessCount = 0
+
+                        $EthernetState = Initialize-Ethernet
+
+                        $InterfaceIndex = $EthernetState.InterfaceIndex
+                        $EthernetIP = $EthernetState.EthernetIP
+
+                        Set-EthernetMetric `
+                            -InterfaceIndex $InterfaceIndex `
+                            -Metric $(if ($UsingBackup) { $BackupMetric } else { $PrimaryMetric })
+
+                        Write-Log "Ethernet recovered."
+                        Write-Log "New InterfaceIndex: $InterfaceIndex"
+                        Write-Log "Ethernet IPv4: $EthernetIP"
+
+                        continue
+                    }
+
+                    # Ethernet is available, but internet is not.
+
+                    Set-EthernetMetric `
                         -InterfaceIndex $InterfaceIndex `
-                        -AddressFamily IPv4 `
-                        -InterfaceMetric $BackupMetric `
-                        -ErrorAction Stop
+                        -Metric $BackupMetric
 
                     $UsingBackup = $true
 
@@ -326,11 +441,9 @@ try {
         # ---------- DYNAMIC CHECK INTERVAL ----------
 
         if ($UsingBackup) {
-
             Start-Sleep -Seconds $CheckIntervalBackup
         }
         else {
-
             Start-Sleep -Seconds $CheckIntervalPrimary
         }
     }
@@ -348,9 +461,7 @@ finally {
     if ($HasMutex -and $null -ne $Mutex) {
 
         try {
-
             $Mutex.ReleaseMutex()
-
         }
         catch {
             # Ignore release errors.
@@ -358,7 +469,6 @@ finally {
     }
 
     if ($null -ne $Mutex) {
-
         $Mutex.Dispose()
     }
 }
