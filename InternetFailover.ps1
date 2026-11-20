@@ -66,95 +66,57 @@ function Write-Log {
     }
 }
 
-# ---------------- GET ETHERNET IPv4 ----------------
-
-function Get-EthernetIPv4 {
-    param(
-        [int]$InterfaceIndex
-    )
-
-    Get-NetIPAddress `
-        -InterfaceIndex $InterfaceIndex `
-        -AddressFamily IPv4 `
-        -AddressState Preferred `
-        -ErrorAction Stop |
-        Where-Object {
-            $_.IPAddress -notmatch '^(169\.254\.|127\.|0\.0\.0\.0$)'
-        } |
-        Select-Object -First 1 -ExpandProperty IPAddress
-}
-
-# ---------------- INITIALIZE ETHERNET ----------------
+# ---------------- ETHERNET INITIALIZATION ----------------
 
 function Initialize-Ethernet {
 
-    $AdapterReady = $false
-    $LastWaitLog = Get-Date
-    $WaitMessageWritten = $false
-
-    while (-not $AdapterReady) {
-
-        try {
-            $Adapter = Get-NetAdapter `
-                -Name $InterfaceEthernet `
-                -ErrorAction Stop
-
-            if ($Adapter.Status -eq "Up") {
-
-                $script:EthernetIndex = $Adapter.ifIndex
-
-                $script:EthernetIP = Get-EthernetIPv4 `
-                    -InterfaceIndex $script:EthernetIndex
-
-                if ($script:EthernetIP) {
-                    $AdapterReady = $true
-                }
-            }
-        }
-        catch {
-            # Adapter is unavailable.
-        }
-
-        if (-not $AdapterReady) {
-
-            if (-not $WaitMessageWritten) {
-                Write-Log "Waiting for Ethernet adapter and IPv4 address..." "WARNING"
-                $WaitMessageWritten = $true
-                $LastWaitLog = Get-Date
-            }
-            elseif (((Get-Date) - $LastWaitLog).TotalSeconds -ge 60) {
-                Write-Log "Still waiting for Ethernet adapter..." "WARNING"
-                $LastWaitLog = Get-Date
-            }
-
-            Start-Sleep -Seconds $AdapterRetryInterval
-        }
-    }
-
-    return [PSCustomObject]@{
-        InterfaceIndex = $script:EthernetIndex
-        EthernetIP = $script:EthernetIP
-    }
-}
-
-# ---------------- TEST ETHERNET ADAPTER ----------------
-
-function Test-EthernetAdapter {
-    param(
-        [int]$InterfaceIndex
-    )
-
     try {
+
         $Adapter = Get-NetAdapter `
-            -InterfaceIndex $InterfaceIndex `
+            -Name $InterfaceEthernet `
             -ErrorAction Stop
 
-        return (
-            $Adapter.Name -eq $InterfaceEthernet -and
-            $Adapter.Status -eq "Up"
-        )
+        if ($Adapter.Status -ne "Up") {
+
+            $script:EthernetIndex = $Adapter.InterfaceIndex
+            $script:EthernetIP = $null
+
+            Write-Log "Ethernet adapter is not UP." "WARNING"
+
+            return $false
+        }
+
+        $IP = Get-NetIPAddress `
+            -InterfaceIndex $Adapter.InterfaceIndex `
+            -AddressFamily IPv4 `
+            -ErrorAction SilentlyContinue |
+            Where-Object {
+                $_.IPAddress -notlike "169.254.*" -and
+                $_.IPAddress -ne "127.0.0.1"
+            } |
+            Select-Object -First 1
+
+        if (-not $IP) {
+
+            $script:EthernetIndex = $Adapter.InterfaceIndex
+            $script:EthernetIP = $null
+
+            Write-Log "Ethernet IPv4 address not found." "WARNING"
+
+            return $false
+        }
+
+        $script:EthernetIndex = $Adapter.InterfaceIndex
+        $script:EthernetIP = $IP.IPAddress
+
+        return $true
     }
     catch {
+
+        $script:EthernetIP = $null
+
+        Write-Log "Ethernet initialization error: $($_.Exception.Message)" "ERROR"
+
         return $false
     }
 }
@@ -162,15 +124,16 @@ function Test-EthernetAdapter {
 # ---------------- INTERNET TEST ----------------
 
 function Test-EthernetInternet {
-    param(
-        [string]$SourceAddress
-    )
+
+    if (-not $script:EthernetIP) {
+        return $false
+    }
 
     foreach ($HostAddress in $TestHosts) {
 
         & "$env:SystemRoot\System32\ping.exe" `
             -4 `
-            -S $SourceAddress `
+            -S $script:EthernetIP `
             -n 1 `
             -w $PingTimeout `
             $HostAddress *> $null
@@ -198,7 +161,7 @@ function Set-EthernetMetric {
         -ErrorAction Stop
 }
 
-# ---------------- START ----------------
+# ---------------- MAIN ----------------
 
 $MutexOwned = $false
 
@@ -236,13 +199,16 @@ try {
     Write-Log "=========================================="
     Write-Log "InternetFailover started."
 
-    # Initialize Ethernet.
+    # Wait for initial Ethernet availability.
 
-    $EthernetState = Initialize-Ethernet
+    while (-not (Initialize-Ethernet)) {
 
-    Write-Log "Ethernet adapter is ready."
-    Write-Log "InterfaceIndex: $script:EthernetIndex"
-    Write-Log "Ethernet IPv4: $script:EthernetIP"
+        Write-Log "Retrying Ethernet initialization in $AdapterRetryInterval seconds..." "WARNING"
+
+        Start-Sleep -Seconds $AdapterRetryInterval
+    }
+
+    Write-Log "Ethernet initialized. IP: $script:EthernetIP"
 
     # Initialize metric.
 
@@ -281,98 +247,87 @@ try {
 
         try {
 
-            try {
-                $script:EthernetIP = Get-EthernetIPv4 `
-                    -InterfaceIndex $script:EthernetIndex
+            # Refresh adapter information.
+
+            $AdapterAvailable = Initialize-Ethernet
+
+            $InternetAvailable = $false
+
+            if ($AdapterAvailable) {
+
+                $InternetAvailable = Test-EthernetInternet
             }
-            catch {
-                $script:EthernetIP = $null
-            }
 
-            if (-not $script:EthernetIP) {
+            # ---------------- PRIMARY MODE ----------------
 
-                Write-Log "Ethernet IPv4 unavailable. Reinitializing adapter..." "WARNING"
+            if ($script:Mode -eq "Primary") {
 
-                $script:FailureCount = 0
-                $script:SuccessCount = 0
+                if ($InternetAvailable) {
 
-                $EthernetState = Initialize-Ethernet
-
-                if ($script:Mode -eq "Backup") {
-                    Set-EthernetMetric -Metric $BackupMetric
+                    $script:FailureCount = 0
                 }
                 else {
-                    Set-EthernetMetric -Metric $PrimaryMetric
-                }
 
-                Write-Log "Ethernet recovered."
-                continue
+                    $script:FailureCount++
+
+                    Write-Log "Primary internet unavailable. Failure $script:FailureCount/$FailureThreshold" "WARNING"
+
+                    if ($script:FailureCount -ge $FailureThreshold) {
+
+                        if (-not $AdapterAvailable) {
+
+                            Write-Log "Ethernet unavailable. Waiting for recovery." "WARNING"
+
+                            $script:Mode = "Backup"
+
+                            $script:FailureCount = 0
+                            $script:SuccessCount = 0
+                        }
+                        else {
+
+                            Set-EthernetMetric -Metric $BackupMetric
+
+                            $script:Mode = "Backup"
+
+                            $script:FailureCount = 0
+                            $script:SuccessCount = 0
+
+                            Write-Log "Internet unavailable. Switching to BACKUP mode."
+                        }
+                    }
+                }
             }
 
-            $InternetAvailable = Test-EthernetInternet `
-                -SourceAddress $script:EthernetIP
+            # ---------------- BACKUP MODE ----------------
 
-            if ($InternetAvailable) {
+            elseif ($script:Mode -eq "Backup") {
 
-                $script:FailureCount = 0
-                $script:SuccessCount++
+                if ($InternetAvailable) {
 
-                if (
-                    $script:Mode -eq "Backup" -and
-                    $script:SuccessCount -ge $SuccessThreshold
-                ) {
+                    $script:SuccessCount++
 
-                    Set-EthernetMetric -Metric $PrimaryMetric
+                    if ($script:SuccessCount -ge $SuccessThreshold) {
 
-                    $script:Mode = "Primary"
-                    $script:FailureCount = 0
-                    $script:SuccessCount = 0
+                        Set-EthernetMetric -Metric $PrimaryMetric
 
-                    Write-Log "Internet restored. Switching to PRIMARY mode."
-                }
-            }
-            else {
-
-                $script:SuccessCount = 0
-                $script:FailureCount++
-
-                if (
-                    $script:Mode -eq "Primary" -and
-                    $script:FailureCount -ge $FailureThreshold
-                ) {
-
-                    if (-not (Test-EthernetAdapter -InterfaceIndex $script:EthernetIndex)) {
-
-                        Write-Log "Ethernet adapter unavailable. Reinitializing..." "WARNING"
+                        $script:Mode = "Primary"
 
                         $script:FailureCount = 0
                         $script:SuccessCount = 0
 
-                        $EthernetState = Initialize-Ethernet
-
-                        if ($script:Mode -eq "Backup") {
-                            Set-EthernetMetric -Metric $BackupMetric
-                        }
-                        else {
-                            Set-EthernetMetric -Metric $PrimaryMetric
-                        }
-
-                        Write-Log "Ethernet recovered."
-                        continue
+                        Write-Log "Internet restored. Switching to PRIMARY mode."
                     }
+                }
+                else {
 
-                    Set-EthernetMetric -Metric $BackupMetric
-
-                    $script:Mode = "Backup"
-                    $script:FailureCount = 0
                     $script:SuccessCount = 0
-
-                    Write-Log "Internet unavailable. Switching to BACKUP mode."
                 }
             }
         }
         catch {
+
             Write-Log "Monitoring error: $_" "ERROR"
+
             $script:FailureCount = 0
             $script:SuccessCount = 0
         }
@@ -386,6 +341,7 @@ try {
     }
 }
 catch {
+
     Write-Log "Fatal error: $_" "ERROR"
 }
 finally {
