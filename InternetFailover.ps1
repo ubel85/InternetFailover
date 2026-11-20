@@ -1,13 +1,15 @@
 
 # ==========================================================
 # InternetFailover.ps1
-# Version: 1.2.0
+# Version: 1.3.0
 # Description: Automatic Internet Failover
 # ==========================================================
 
-$Version = "1.2.0"
+$Version = "1.3.0"
 
-# ---------------- CONFIGURATION ----------------
+# ==========================================================
+# CONFIGURATION
+# ==========================================================
 
 $InterfaceEthernet = "Ethernet"
 
@@ -29,7 +31,9 @@ $AdapterWaitInterval = 5
 
 $LogFile = Join-Path $PSScriptRoot "InternetFailover.log"
 
-# ---------------- MUTEX ----------------
+# ==========================================================
+# MUTEX
+# ==========================================================
 
 $MutexName = "Global\InternetFailoverMutex"
 
@@ -44,7 +48,9 @@ try {
     )
 
     try {
+
         $HasMutex = $Mutex.WaitOne(0)
+
     }
     catch [System.Threading.AbandonedMutexException] {
 
@@ -55,38 +61,84 @@ try {
     }
 
     if (-not $HasMutex) {
+        $Mutex.Dispose()
         exit
     }
 
 }
 catch {
 
+    if ($null -ne $Mutex) {
+        $Mutex.Dispose()
+    }
+
     Write-Error "Unable to acquire Mutex: $_"
     exit 1
 }
 
-# ---------------- MAIN EXECUTION ----------------
+# ==========================================================
+# MAIN EXECUTION
+# ==========================================================
 
 try {
 
-    # ---------------- LOGGING ----------------
+    # ======================================================
+    # LOGGING
+    # ======================================================
 
     function Write-Log {
+
         param(
             [string]$Message,
             [string]$Level = "INFO"
         )
 
-        $Timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+        try {
 
-        $LogMessage = "[$Timestamp] [$Level] $Message"
+            $Timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
 
-        Add-Content -Path $LogFile -Value $LogMessage -Encoding UTF8
+            $LogMessage = "[$Timestamp] [$Level] $Message"
+
+            Add-Content `
+                -Path $LogFile `
+                -Value $LogMessage `
+                -Encoding UTF8 `
+                -ErrorAction Stop
+
+        }
+        catch {
+
+            # Logging failure must not stop monitoring.
+        }
     }
 
-    # ---------------- GET ETHERNET IPv4 ----------------
+    # ======================================================
+    # CLEAR SESSION LOG
+    # ======================================================
+
+    try {
+
+        Set-Content `
+            -Path $LogFile `
+            -Value "" `
+            -Encoding UTF8 `
+            -ErrorAction Stop
+
+    }
+    catch {
+
+        Write-Warning "Unable to initialize log file: $_"
+    }
+
+    Write-Log "=========================================="
+    Write-Log "InternetFailover started. Version $Version"
+
+    # ======================================================
+    # GET ETHERNET IPv4
+    # ======================================================
 
     function Get-EthernetIPv4 {
+
         param(
             [int]$InterfaceIndex
         )
@@ -104,7 +156,9 @@ try {
         return $Address
     }
 
-    # ---------------- INITIALIZE ETHERNET ----------------
+    # ======================================================
+    # ETHERNET INITIALIZATION / RECOVERY
+    # ======================================================
 
     function Initialize-Ethernet {
 
@@ -135,6 +189,7 @@ try {
 
             }
             catch {
+
                 # Adapter is unavailable.
             }
 
@@ -166,9 +221,12 @@ try {
         }
     }
 
-    # ---------------- TEST ETHERNET ADAPTER ----------------
+    # ======================================================
+    # CHECK CURRENT ADAPTER
+    # ======================================================
 
     function Test-EthernetAdapter {
+
         param(
             [int]$InterfaceIndex
         )
@@ -188,15 +246,19 @@ try {
 
         }
         catch {
+
             # Adapter or index is unavailable.
         }
 
         return $false
     }
 
-    # ---------------- SET ETHERNET METRIC ----------------
+    # ======================================================
+    # SET ETHERNET METRIC
+    # ======================================================
 
     function Set-EthernetMetric {
+
         param(
             [int]$InterfaceIndex,
             [int]$Metric
@@ -210,9 +272,12 @@ try {
             -ErrorAction Stop
     }
 
-    # ---------------- INTERNET TEST ----------------
+    # ======================================================
+    # INTERNET TEST
+    # ======================================================
 
     function Test-EthernetInternet {
+
         param(
             [string]$SourceAddress
         )
@@ -234,12 +299,9 @@ try {
         return $false
     }
 
-    # ---------------- START ----------------
-
-    Write-Log "=========================================="
-    Write-Log "InternetFailover started. Version $Version"
-
-    # ---------------- INITIALIZE ETHERNET ----------------
+    # ======================================================
+    # INITIALIZE ETHERNET
+    # ======================================================
 
     $EthernetState = Initialize-Ethernet
 
@@ -250,7 +312,9 @@ try {
     Write-Log "InterfaceIndex: $InterfaceIndex"
     Write-Log "Ethernet IPv4: $EthernetIP"
 
-    # ---------------- INITIALIZE METRIC ----------------
+    # ======================================================
+    # INITIALIZE METRIC
+    # ======================================================
 
     try {
 
@@ -294,20 +358,26 @@ try {
         throw
     }
 
-    # ---------------- COUNTERS ----------------
+    # ======================================================
+    # COUNTERS
+    # ======================================================
 
     $FailCount = 0
     $SuccessCount = 0
 
     Write-Log "Monitoring started."
 
-    # ---------------- MAIN LOOP ----------------
+    # ======================================================
+    # MAIN LOOP
+    # ======================================================
 
     while ($true) {
 
         try {
 
-            # Get current Ethernet IPv4 address.
+            # ----------------------------------------------
+            # GET CURRENT ETHERNET IPv4
+            # ----------------------------------------------
 
             try {
 
@@ -316,10 +386,13 @@ try {
 
             }
             catch {
+
                 $EthernetIP = $null
             }
 
-            # Recover Ethernet if IPv4 is unavailable.
+            # ----------------------------------------------
+            # ADAPTER RECOVERY IF IPv4 IS UNAVAILABLE
+            # ----------------------------------------------
 
             if (-not $EthernetIP) {
 
@@ -344,12 +417,16 @@ try {
                 continue
             }
 
-            # Test Ethernet connectivity.
+            # ----------------------------------------------
+            # TEST INTERNET
+            # ----------------------------------------------
 
             $InternetAvailable = Test-EthernetInternet `
                 -SourceAddress $EthernetIP
 
-            # ---------- INTERNET AVAILABLE ----------
+            # ----------------------------------------------
+            # INTERNET AVAILABLE
+            # ----------------------------------------------
 
             if ($InternetAvailable) {
 
@@ -374,7 +451,9 @@ try {
                 }
             }
 
-            # ---------- INTERNET UNAVAILABLE ----------
+            # ----------------------------------------------
+            # INTERNET UNAVAILABLE
+            # ----------------------------------------------
 
             else {
 
@@ -386,7 +465,7 @@ try {
                     $FailCount -ge $FailThreshold
                 ) {
 
-                    # Verify that the Ethernet adapter is still valid.
+                    # Check whether Ethernet adapter is still valid.
 
                     $AdapterAvailable = Test-EthernetAdapter `
                         -InterfaceIndex $InterfaceIndex
@@ -438,7 +517,9 @@ try {
             $SuccessCount = 0
         }
 
-        # ---------- DYNAMIC CHECK INTERVAL ----------
+        # ----------------------------------------------
+        # DYNAMIC CHECK INTERVAL
+        # ----------------------------------------------
 
         if ($UsingBackup) {
             Start-Sleep -Seconds $CheckIntervalBackup
@@ -451,12 +532,14 @@ try {
 }
 catch {
 
-    Write-Error "Fatal error: $_"
+    Write-Log "Fatal error: $_" "FATAL"
 
 }
 finally {
 
-    # ---------------- RELEASE MUTEX ----------------
+    # ======================================================
+    # RELEASE MUTEX
+    # ======================================================
 
     if ($HasMutex -and $null -ne $Mutex) {
 
@@ -464,6 +547,7 @@ finally {
             $Mutex.ReleaseMutex()
         }
         catch {
+
             # Ignore release errors.
         }
     }
