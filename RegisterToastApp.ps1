@@ -1,17 +1,17 @@
+
 # ============================================================
 # InternetFailover - Toast Application Registration
 # Windows PowerShell 5.1+
 # ============================================================
 
+# -------------------- CONFIGURATION -------------------------
+
 $AppID = "InternetFailover"
 
-$ShortcutDirectory = Join-Path $env:APPDATA `
-    "Microsoft\Windows\Start Menu\Programs"
+$ShortcutDirectory = Join-Path $env:APPDATA "Microsoft\Windows\Start Menu\Programs"
+$ShortcutPath = Join-Path $ShortcutDirectory "InternetFailover.lnk"
 
-$ShortcutPath = Join-Path $ShortcutDirectory `
-    "InternetFailover.lnk"
-
-# -------------------- COM INTERFACES ------------------------
+# -------------------- COM PROPERTY STORE --------------------
 
 if (-not ("ToastShortcutPropertyStore" -as [type])) {
 
@@ -25,27 +25,11 @@ using System.Runtime.InteropServices;
 interface IPersistFile
 {
     void GetClassID(out Guid pClassID);
-
-    [PreserveSig]
-    int IsDirty();
-
-    void Load(
-        [MarshalAs(UnmanagedType.LPWStr)] string pszFileName,
-        uint dwMode
-    );
-
-    void Save(
-        [MarshalAs(UnmanagedType.LPWStr)] string pszFileName,
-        [MarshalAs(UnmanagedType.Bool)] bool fRemember
-    );
-
-    void SaveCompleted(
-        [MarshalAs(UnmanagedType.LPWStr)] string pszFileName
-    );
-
-    void GetCurFile(
-        [MarshalAs(UnmanagedType.LPWStr)] out string ppszFileName
-    );
+    [PreserveSig] int IsDirty();
+    void Load([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, uint dwMode);
+    void Save([MarshalAs(UnmanagedType.LPWStr)] string pszFileName, bool fRemember);
+    void SaveCompleted([MarshalAs(UnmanagedType.LPWStr)] string pszFileName);
+    void GetCurFile([MarshalAs(UnmanagedType.LPWStr)] out string ppszFileName);
 }
 
 [ComImport]
@@ -54,19 +38,9 @@ interface IPersistFile
 interface IPropertyStore
 {
     void GetCount(out uint cProps);
-
     void GetAt(uint iProp, out PROPERTYKEY pkey);
-
-    void GetValue(
-        ref PROPERTYKEY key,
-        out PROPVARIANT pv
-    );
-
-    void SetValue(
-        ref PROPERTYKEY key,
-        ref PROPVARIANT pv
-    );
-
+    void GetValue(ref PROPERTYKEY key, out PROPVARIANT pv);
+    void SetValue(ref PROPERTYKEY key, ref PROPVARIANT pv);
     void Commit();
 }
 
@@ -80,11 +54,8 @@ struct PROPERTYKEY
 [StructLayout(LayoutKind.Explicit)]
 struct PROPVARIANT
 {
-    [FieldOffset(0)]
-    public ushort vt;
-
-    [FieldOffset(8)]
-    public IntPtr pointerValue;
+    [FieldOffset(0)] public ushort vt;
+    [FieldOffset(8)] public IntPtr pointerValue;
 }
 
 public static class ToastShortcutPropertyStore
@@ -114,7 +85,7 @@ public static class ToastShortcutPropertyStore
             key.pid = AppIdPropertyId;
 
             PROPVARIANT value = new PROPVARIANT();
-            value.vt = 31; // VT_LPWSTR
+            value.vt = 31;
             value.pointerValue = Marshal.StringToCoTaskMemUni(appId);
 
             try
@@ -159,7 +130,9 @@ public static class ToastShortcutPropertyStore
             try
             {
                 if (value.vt != 31 || value.pointerValue == IntPtr.Zero)
+                {
                     return null;
+                }
 
                 return Marshal.PtrToStringUni(value.pointerValue);
             }
@@ -184,20 +157,19 @@ public static class ToastShortcutPropertyStore
 
 function Register-ToastApplication {
 
-    if (Test-Path -LiteralPath $ShortcutPath -PathType Leaf) {
-        $ExistingAppID = $null
+    if (Test-Path -LiteralPath $ShortcutPath) {
 
         try {
-            $ExistingAppID = [ToastShortcutPropertyStore]::GetAppId(
+            $RegisteredAppID = [ToastShortcutPropertyStore]::GetAppId(
                 $ShortcutPath
             )
+
+            if ($RegisteredAppID -eq $AppID) {
+                return $false
+            }
         }
         catch {
-            # An unreadable or invalid shortcut will be recreated.
-        }
-
-        if ($ExistingAppID -ceq $AppID) {
-            return $false
+            # Invalid shortcut: registration will be repaired.
         }
     }
 
@@ -208,6 +180,7 @@ function Register-ToastApplication {
     }
 
     $PowerShellPath = Join-Path $PSHOME "powershell.exe"
+
     $Shell = New-Object -ComObject WScript.Shell
     $Shortcut = $null
 
@@ -228,9 +201,11 @@ function Register-ToastApplication {
             )
         }
 
-        [void][Runtime.InteropServices.Marshal]::ReleaseComObject(
-            $Shell
-        )
+        if ($null -ne $Shell) {
+            [void][Runtime.InteropServices.Marshal]::ReleaseComObject(
+                $Shell
+            )
+        }
     }
 
     [ToastShortcutPropertyStore]::SetAppId(
@@ -242,7 +217,7 @@ function Register-ToastApplication {
         $ShortcutPath
     )
 
-    if ($RegisteredAppID -cne $AppID) {
+    if ($RegisteredAppID -ne $AppID) {
         throw "Toast application registration verification failed."
     }
 
@@ -254,11 +229,22 @@ function Register-ToastApplication {
 $RegistrationPerformed = Register-ToastApplication
 
 if ($RegistrationPerformed) {
+
     Write-Host "Toast application registered successfully."
+
+    # Allow Windows to recognize the newly registered AppID.
+    Start-Sleep -Seconds 5
+
+    $ToastScript = Join-Path $PSScriptRoot "ToastNotifications.ps1"
+
+    . $ToastScript
+
+    Show-Toast `
+        -Type Yellow `
+        -Title "InternetFailover" `
+        -Message1 "Status: Application Registered" `
+        -Message2 "Toast notifications are now enabled"
 }
 else {
     Write-Host "Toast application is already registered."
 }
-
-Write-Host "AppID: $AppID"
-Write-Host "Shortcut: $ShortcutPath"
