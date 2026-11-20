@@ -237,8 +237,6 @@ try {
         return
     }
 
-    # Initialize logging after acquiring mutex.
-
     if (-not (Initialize-Log)) {
         throw "Unable to initialize logging."
     }
@@ -293,6 +291,10 @@ try {
 
     $AdapterWasUnavailable = $false
 
+    # Indicates whether backup metric still needs to be applied.
+
+    $BackupMetricPending = ($Mode -eq "Backup")
+
     # -------------------- MAIN LOOP ---------------------------
 
     while ($true) {
@@ -329,6 +331,8 @@ try {
 
                     $FailureCount = 0
                     $SuccessCount = 0
+
+                    $BackupMetricPending = $true
                 }
             }
             else {
@@ -349,24 +353,21 @@ try {
             Write-Log "Ethernet adapter restored. IP: $script:EthernetIP | Index: $script:EthernetIndex" "SUCCESS"
 
             $AdapterWasUnavailable = $false
+
+            if ($Mode -eq "Backup") {
+                $BackupMetricPending = $true
+            }
         }
 
-        # Ensure backup metric is applied.
+        # Apply backup metric only when necessary.
 
-        if ($Mode -eq "Backup") {
+        if ($Mode -eq "Backup" -and $BackupMetricPending) {
 
-            $CurrentMetric = Get-NetIPInterface `
-                -InterfaceIndex $script:EthernetIndex `
-                -AddressFamily IPv4 `
-                -ErrorAction Stop |
-                Select-Object -ExpandProperty InterfaceMetric
+            if (Set-EthernetMetric -Metric $BackupMetric) {
 
-            if ($CurrentMetric -ne $BackupMetric) {
+                $BackupMetricPending = $false
 
-                if (Set-EthernetMetric -Metric $BackupMetric) {
-                    Write-Log "Ethernet backup metric restored." "SUCCESS"
-                    Show-Metrics
-                }
+                Write-Log "Ethernet metric set to $BackupMetric." "SUCCESS"
             }
         }
 
@@ -395,6 +396,8 @@ try {
                         $FailureCount = 0
                         $SuccessCount = 0
 
+                        $BackupMetricPending = $false
+
                         Write-Log "Switched to BACKUP mode." "WARNING"
 
                         Show-Metrics
@@ -421,6 +424,8 @@ try {
 
                         $FailureCount = 0
                         $SuccessCount = 0
+
+                        $BackupMetricPending = $false
 
                         Write-Log "Switched to PRIMARY mode." "SUCCESS"
 
