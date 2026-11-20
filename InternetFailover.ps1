@@ -1,11 +1,11 @@
 
 # ==========================================================
 # InternetFailover.ps1
-# Version: 1.0.0
-# Description: Automatic Internet Failover
+# Version: 1.1.0
+# Description: Automatic internet failover
 # ==========================================================
 
-$Version = "1.0.0"
+$Version = "1.1.0"
 
 # ---------------- CONFIGURATION ----------------
 
@@ -35,18 +35,14 @@ function Write-Log {
         [string]$Level = "INFO"
     )
 
-    $time = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-    $entry = "[$time] [$Level] $Message"
+    $Timestamp = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
 
-    try {
-        Add-Content -Path $LogFile -Value $entry -Encoding UTF8
-    }
-    catch {
-        Write-Warning "Failed to write log: $_"
-    }
+    $LogMessage = "[$Timestamp] [$Level] $Message"
+
+    Add-Content -Path $LogFile -Value $LogMessage -Encoding UTF8
 }
 
-# ---------------- GET ETHERNET IPv4 ----------------
+# ---------------- GET ETHERNET IP ----------------
 
 function Get-EthernetIPv4 {
     param(
@@ -129,16 +125,12 @@ while (-not $AdapterReady) {
     if (-not $AdapterReady) {
 
         if (-not $WaitMessageWritten) {
-
             Write-Log "Waiting for Ethernet adapter and IPv4 address..."
-
             $WaitMessageWritten = $true
             $LastWaitLog = Get-Date
         }
         elseif (((Get-Date) - $LastWaitLog).TotalSeconds -ge 60) {
-
             Write-Log "Still waiting for Ethernet adapter..."
-
             $LastWaitLog = Get-Date
         }
 
@@ -207,30 +199,30 @@ Write-Log "Monitoring started."
 
 while ($true) {
 
-    $EthernetIP = Get-EthernetIPv4 `
-        -InterfaceIndex $InterfaceIndex
+    try {
 
-    $InternetAvailable = $false
+        $EthernetIP = Get-EthernetIPv4 `
+            -InterfaceIndex $InterfaceIndex
 
-    if ($EthernetIP) {
+        $InternetAvailable = $false
 
-        $InternetAvailable = Test-EthernetInternet `
-            -SourceAddress $EthernetIP
-    }
+        if ($EthernetIP) {
 
-    # ---------- INTERNET AVAILABLE ----------
+            $InternetAvailable = Test-EthernetInternet `
+                -SourceAddress $EthernetIP
+        }
 
-    if ($InternetAvailable) {
+        # ---------- INTERNET AVAILABLE ----------
 
-        $FailCount = 0
-        $SuccessCount++
+        if ($InternetAvailable) {
 
-        if (
-            $UsingBackup -and
-            $SuccessCount -ge $SuccessThreshold
-        ) {
+            $FailCount = 0
+            $SuccessCount++
 
-            try {
+            if (
+                $UsingBackup -and
+                $SuccessCount -ge $SuccessThreshold
+            ) {
 
                 Set-NetIPInterface `
                     -InterfaceIndex $InterfaceIndex `
@@ -245,26 +237,19 @@ while ($true) {
                 $SuccessCount = 0
                 $FailCount = 0
             }
-            catch {
-
-                Write-Log "Primary restoration error: $_" "ERROR"
-            }
         }
-    }
 
-    # ---------- INTERNET UNAVAILABLE ----------
+        # ---------- INTERNET UNAVAILABLE ----------
 
-    else {
+        else {
 
-        $SuccessCount = 0
-        $FailCount++
+            $SuccessCount = 0
+            $FailCount++
 
-        if (
-            (-not $UsingBackup) -and
-            $FailCount -ge $FailThreshold
-        ) {
-
-            try {
+            if (
+                (-not $UsingBackup) -and
+                $FailCount -ge $FailThreshold
+            ) {
 
                 Set-NetIPInterface `
                     -InterfaceIndex $InterfaceIndex `
@@ -279,11 +264,15 @@ while ($true) {
                 $FailCount = 0
                 $SuccessCount = 0
             }
-            catch {
-
-                Write-Log "Failover error: $_" "ERROR"
-            }
         }
+
+    }
+    catch {
+
+        Write-Log "Monitoring error: $_" "ERROR"
+
+        $FailCount = 0
+        $SuccessCount = 0
     }
 
     Start-Sleep -Seconds $CheckInterval
