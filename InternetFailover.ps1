@@ -266,6 +266,8 @@ try {
 
     Show-Metrics
 
+    $AdapterWasUnavailable = $false
+
     # Main monitoring loop
 
     while ($true) {
@@ -282,10 +284,38 @@ try {
         $AdapterAvailable = Initialize-Ethernet
 
         if (-not $AdapterAvailable) {
-            Write-Log "Ethernet unavailable." "WARNING"
+
+            if (-not $AdapterWasUnavailable) {
+                Write-Log "Ethernet unavailable." "WARNING"
+                $AdapterWasUnavailable = $true
+            }
+
             $InternetAvailable = $false
         }
         else {
+
+            if ($AdapterWasUnavailable) {
+                Write-Log "Ethernet adapter restored." "SUCCESS"
+                $AdapterWasUnavailable = $false
+            }
+
+            # Keep Ethernet at backup priority while in BACKUP mode.
+            if ($script:Mode -eq "Backup") {
+
+                $CurrentMetric = Get-NetIPInterface `
+                    -InterfaceIndex $script:EthernetIndex `
+                    -AddressFamily IPv4 `
+                    -ErrorAction Stop |
+                    Select-Object -ExpandProperty InterfaceMetric
+
+                if ($CurrentMetric -ne $BackupMetric) {
+
+                    if (Set-EthernetMetric -Metric $BackupMetric) {
+                        Show-Metrics
+                    }
+                }
+            }
+
             $InternetAvailable = Test-PrimaryInternet
         }
 
@@ -304,13 +334,24 @@ try {
 
                 if ($script:FailureCount -ge $FailureThreshold) {
 
-                    Write-Log "Failure threshold reached. Switching to BACKUP." "WARNING"
+                    if (-not $AdapterAvailable) {
 
-                    if (Set-EthernetMetric -Metric $BackupMetric) {
+                        Write-Log "Failure threshold reached. Entering BACKUP mode while Ethernet is unavailable." "WARNING"
+
                         $script:Mode = "Backup"
                         $script:FailureCount = 0
                         $script:SuccessCount = 0
-                        Show-Metrics
+                    }
+                    else {
+
+                        Write-Log "Failure threshold reached. Switching to BACKUP." "WARNING"
+
+                        if (Set-EthernetMetric -Metric $BackupMetric) {
+                            $script:Mode = "Backup"
+                            $script:FailureCount = 0
+                            $script:SuccessCount = 0
+                            Show-Metrics
+                        }
                     }
                 }
             }
