@@ -12,7 +12,7 @@ Write-Host "Network monitoring started..." -ForegroundColor Cyan
 
 while ($true) {
     # Get the Ethernet IP address
-    $ethIp = (Get-NetIPAddress -InterfaceAlias $InterfaceEthernet -AddressFamily IPv4 -ErrorAction SilentlyContinue).IPAddress
+    $ethIp = (Get-NetIPAddress -InterfaceAlias $InterfaceEthernet -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1).IPAddress
 
     $pingSuccess = $false
     if ($ethIp) {
