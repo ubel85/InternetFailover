@@ -99,41 +99,34 @@ function Initialize-Log {
 
 function Initialize-Ethernet {
 
-    try {
-        $Adapter = Get-NetAdapter `
-            -Name $InterfaceEthernet `
-            -ErrorAction Stop
+    $Adapter = Get-NetAdapter `
+        -Name $InterfaceEthernet `
+        -ErrorAction SilentlyContinue
 
-        $script:EthernetIndex = $Adapter.InterfaceIndex
-
-        if ($Adapter.Status -ne "Up") {
-            $script:EthernetIP = $null
-            return $false
-        }
-
-        $IPAddress = Get-NetIPAddress `
-            -InterfaceIndex $Adapter.InterfaceIndex `
-            -AddressFamily IPv4 `
-            -ErrorAction SilentlyContinue |
-            Where-Object {
-                $_.IPAddress -notlike "169.254.*" -and
-                $_.IPAddress -ne "127.0.0.1"
-            } |
-            Select-Object -First 1
-
-        if (-not $IPAddress) {
-            $script:EthernetIP = $null
-            return $false
-        }
-
-        $script:EthernetIP = $IPAddress.IPAddress
-
-        return $true
-    }
-    catch {
-        $script:EthernetIP = $null
+    if (-not $Adapter -or $Adapter.Status -ne "Up") {
         return $false
     }
+
+    $InterfaceIndex = $Adapter.ifIndex
+
+    $IPAddress = Get-NetIPAddress `
+        -InterfaceIndex $InterfaceIndex `
+        -AddressFamily IPv4 `
+        -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.IPAddress -notlike "169.254.*" -and
+            $_.IPAddress -ne "127.0.0.1"
+        } |
+        Select-Object -First 1
+
+    if (-not $IPAddress) {
+        return $false
+    }
+
+    $script:EthernetIndex = $InterfaceIndex
+    $script:EthernetIP = $IPAddress.IPAddress
+
+    return $true
 }
 
 # -------------------- INTERNET CHECK -------------------------
@@ -256,7 +249,7 @@ try {
     Write-Log "InternetFailover v1.3.2 started."
     Write-Log "========================================"
 
-    # Initialize Ethernet.
+    # Initialize Ethernet and cache its parameters.
 
     $WaitingForEthernet = $true
 
@@ -311,14 +304,16 @@ try {
             Start-Sleep -Seconds $BackupCheckInterval
         }
 
-        $AdapterAvailable = Initialize-Ethernet
+        # Check adapter state without refreshing cached IP.
 
-        # ---------------- ADAPTER UNAVAILABLE ----------------
+        $Adapter = Get-NetAdapter `
+            -Name $InterfaceEthernet `
+            -ErrorAction SilentlyContinue
 
-        if (-not $AdapterAvailable) {
+        if (-not $Adapter -or $Adapter.Status -ne "Up") {
 
             if (-not $AdapterWasUnavailable) {
-                Write-Log "Ethernet unavailable." "WARNING"
+                Write-Log "Ethernet adapter is unavailable." "WARNING"
                 $AdapterWasUnavailable = $true
             }
 
@@ -343,10 +338,16 @@ try {
             continue
         }
 
-        # ---------------- ADAPTER RESTORED ----------------
+        # Refresh cached parameters only after adapter recovery.
 
         if ($AdapterWasUnavailable) {
-            Write-Log "Ethernet adapter restored." "SUCCESS"
+
+            if (-not (Initialize-Ethernet)) {
+                continue
+            }
+
+            Write-Log "Ethernet adapter restored. IP: $script:EthernetIP | Index: $script:EthernetIndex" "SUCCESS"
+
             $AdapterWasUnavailable = $false
         }
 
