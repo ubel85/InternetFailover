@@ -1,14 +1,19 @@
 
-# ==========================================
-# CONFIGURATION
-# ==========================================
+# ==================================================
+# InternetFailover v1.0.0
+# Automatic Ethernet / Mobile Internet Switching
+# ==================================================
+
+# ================= CONFIGURATION =================
+
+$Version = "1.0.0"
 
 $InterfaceEthernet = "Ethernet"
 
 # Connectivity test hosts
 $TestHosts = @("1.1.1.1", "8.8.8.8")
 
-# Interface metrics
+# Network interface metrics
 $PrimaryMetric = 10
 $BackupMetric  = 30
 
@@ -16,18 +21,43 @@ $BackupMetric  = 30
 $FailThreshold    = 3
 $SuccessThreshold = 2
 
-# Check interval
+# Check interval (seconds)
 $CheckInterval = 10
 
-# ==========================================
-# INITIALIZATION
-# ==========================================
+# Log file located next to the script
+$LogFile = Join-Path $PSScriptRoot "InternetFailover.log"
 
-$failCount = 0
-$successCount = 0
+
+# ================= LOGGING =======================
+
+function Write-Log {
+    param(
+        [string]$Message,
+        [string]$Level = "INFO"
+    )
+
+    $time = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+    $entry = "[$time] [$Level] $Message"
+
+    try {
+        Add-Content -Path $LogFile -Value $entry -Encoding UTF8
+    }
+    catch {
+        Write-Warning "Failed to write log: $_"
+    }
+}
+
+
+# ================= INITIALIZATION ================
+
+Write-Log "=========================================="
+Write-Log "InternetFailover v$Version started."
 
 try {
-    $adapter = Get-NetAdapter -Name $InterfaceEthernet -ErrorAction Stop
+    $adapter = Get-NetAdapter `
+        -Name $InterfaceEthernet `
+        -ErrorAction Stop
+
     $interfaceIndex = $adapter.ifIndex
 
     $interface = Get-NetIPInterface `
@@ -35,18 +65,22 @@ try {
         -AddressFamily IPv4 `
         -ErrorAction Stop
 
-    Write-Host "Network monitoring started." -ForegroundColor Cyan
-    Write-Host "Ethernet: $InterfaceEthernet" -ForegroundColor Gray
-    Write-Host "Current metric: $($interface.InterfaceMetric)" -ForegroundColor Gray
+    Write-Log "Ethernet: $InterfaceEthernet"
+    Write-Log "Interface Index: $interfaceIndex"
+    Write-Log "Initial metric: $($interface.InterfaceMetric)"
 }
 catch {
-    Write-Host "Initialization error: $_" -ForegroundColor Red
+    Write-Log "Initialization error: $_" "ERROR"
     exit
 }
 
-# ==========================================
-# MAIN LOOP
-# ==========================================
+$failCount = 0
+$successCount = 0
+
+Write-Log "Network monitoring started."
+
+
+# ================= MAIN LOOP =====================
 
 while ($true) {
 
@@ -62,9 +96,8 @@ while ($true) {
         } |
         Select-Object -First 1 -ExpandProperty IPAddress
 
-    # ======================================
-    # ETHERNET CONNECTIVITY CHECK
-    # ======================================
+
+    # Check connectivity specifically through Ethernet
 
     $internetAvailable = $false
 
@@ -81,9 +114,8 @@ while ($true) {
         }
     }
 
-    # ======================================
-    # CURRENT INTERFACE METRIC
-    # ======================================
+
+    # Get the current Ethernet interface metric
 
     $interface = Get-NetIPInterface `
         -InterfaceIndex $interfaceIndex `
@@ -91,16 +123,19 @@ while ($true) {
         -ErrorAction SilentlyContinue
 
     if (-not $interface) {
-        Write-Host "Failed to retrieve Ethernet interface settings." -ForegroundColor Red
+
+        Write-Log "Failed to retrieve Ethernet interface settings." "ERROR"
+
         Start-Sleep -Seconds $CheckInterval
         continue
     }
 
     $currentMetric = $interface.InterfaceMetric
 
-    # ======================================
+
+    # ==============================================
     # ETHERNET CONNECTION LOST
-    # ======================================
+    # ==============================================
 
     if (-not $internetAvailable) {
 
@@ -108,9 +143,10 @@ while ($true) {
         $failCount++
 
         if ($failCount -ge $FailThreshold -and
-            $currentMetric -ne $BackupMetric) {
+            $currentMetric -eq $PrimaryMetric) {
 
             try {
+
                 Set-NetIPInterface `
                     -InterfaceIndex $interfaceIndex `
                     -AddressFamily IPv4 `
@@ -118,22 +154,23 @@ while ($true) {
                     -InterfaceMetric $BackupMetric `
                     -ErrorAction Stop
 
-                $time = Get-Date -Format "HH:mm:ss"
-
-                Write-Host "[$time] Ethernet connection lost. Switching to backup." -ForegroundColor Yellow
+                Write-Log "Ethernet connection lost. Switching to backup." "WARNING"
 
                 $failCount = 0
                 $successCount = 0
+
             }
             catch {
-                Write-Host "Failover error: $_" -ForegroundColor Red
+
+                Write-Log "Failover error: $_" "ERROR"
             }
         }
     }
 
-    # ======================================
+
+    # ==============================================
     # ETHERNET CONNECTION RESTORED
-    # ======================================
+    # ==============================================
 
     else {
 
@@ -141,9 +178,10 @@ while ($true) {
         $successCount++
 
         if ($successCount -ge $SuccessThreshold -and
-            $currentMetric -ne $PrimaryMetric) {
+            $currentMetric -eq $BackupMetric) {
 
             try {
+
                 Set-NetIPInterface `
                     -InterfaceIndex $interfaceIndex `
                     -AddressFamily IPv4 `
@@ -151,22 +189,23 @@ while ($true) {
                     -InterfaceMetric $PrimaryMetric `
                     -ErrorAction Stop
 
-                $time = Get-Date -Format "HH:mm:ss"
-
-                Write-Host "[$time] Ethernet connection restored. Switching to primary." -ForegroundColor Green
+                Write-Log "Ethernet connection restored. Switching to primary." "SUCCESS"
 
                 $failCount = 0
                 $successCount = 0
+
             }
             catch {
-                Write-Host "Primary restoration error: $_" -ForegroundColor Red
+
+                Write-Log "Primary restoration error: $_" "ERROR"
             }
         }
     }
 
-    # ======================================
+
+    # ==============================================
     # WAIT BEFORE NEXT CHECK
-    # ======================================
+    # ==============================================
 
     Start-Sleep -Seconds $CheckInterval
 }
