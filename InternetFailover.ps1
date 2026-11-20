@@ -197,6 +197,8 @@ function Test-PrimaryInternet {
 
     foreach ($HostAddress in $TestHosts) {
 
+        $script:PingRequestCount++
+
         $PingResult = & ping.exe -4 `
             -S $script:EthernetIP `
             -n 1 `
@@ -383,6 +385,8 @@ try {
 
                     Write-Log "Primary connection lost: Ethernet adapter unavailable." "ERROR"
 
+                    Update-ModeStatistics -NewMode "BACKUP"
+
                     $Mode = "BACKUP"
 
                     $FailureCount = 0
@@ -448,6 +452,8 @@ try {
 
                     if (Set-EthernetMetric -Metric $BackupMetric) {
 
+                        Update-ModeStatistics -NewMode "BACKUP"
+
                         $Mode = "BACKUP"
 
                         $FailureCount = 0
@@ -476,6 +482,8 @@ try {
                 if ($SuccessCount -ge $SuccessThreshold) {
 
                     if (Set-EthernetMetric -Metric $PrimaryMetric) {
+
+                        Update-ModeStatistics -NewMode "PRIMARY"
 
                         $Mode = "PRIMARY"
 
