@@ -1,6 +1,6 @@
 
 # ============================================================
-# InternetFailover v1.3.6
+# InternetFailover v1.3.7
 # Primary: Ethernet
 # Backup: USB Tethering
 # ============================================================
@@ -367,7 +367,7 @@ try {
 
     $script:StartTime = Get-Date
 
-    Write-Log "InternetFailover v1.3.6 started." "SUCCESS"
+    Write-Log "InternetFailover v1.3.7 started." "SUCCESS"
 
     # Initialize Ethernet and cache its parameters
 
