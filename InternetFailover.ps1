@@ -29,8 +29,6 @@ $PingTimeout = 1500
 
 $MutexName = "Global\InternetFailoverMutex"
 
-$LogFile = Join-Path $PSScriptRoot "InternetFailover.log"
-
 # ---------------- SCRIPT VARIABLES ----------------
 
 $script:EthernetIP = $null
@@ -51,19 +49,24 @@ function Write-Log {
         [string]$Level = "INFO"
     )
 
-    try {
-        $Time = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
-        $LogMessage = "[$Time] [$Level] $Message"
+    $Time = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
 
-        Add-Content `
-            -Path $LogFile `
-            -Value $LogMessage `
-            -Encoding UTF8 `
-            -ErrorAction Stop
+    switch ($Level) {
+        "ERROR" {
+            $Color = "Red"
+        }
+        "WARNING" {
+            $Color = "Yellow"
+        }
+        "SUCCESS" {
+            $Color = "Green"
+        }
+        default {
+            $Color = "White"
+        }
     }
-    catch {
-        # Logging failure must not stop monitoring.
-    }
+
+    Write-Host "[$Time] [$Level] $Message" -ForegroundColor $Color
 }
 
 # ---------------- ETHERNET INITIALIZATION ----------------
@@ -170,6 +173,21 @@ function Set-EthernetMetric {
         -ErrorAction Stop
 }
 
+# ---------------- SHOW NETWORK METRICS ----------------
+
+function Show-Metrics {
+
+    Write-Host ""
+
+    Get-NetIPInterface -AddressFamily IPv4 |
+        Where-Object {
+            $_.ConnectionState -eq "Connected"
+        } |
+        Format-Table InterfaceAlias, InterfaceMetric, ConnectionState -AutoSize
+
+    Write-Host ""
+}
+
 # ---------------- MAIN ----------------
 
 $MutexOwned = $false
@@ -189,24 +207,16 @@ try {
     }
 
     if (-not $MutexOwned) {
+
+        Write-Log "Another InternetFailover instance is already running." "WARNING"
+
         return
     }
 
-    # Initialize log.
-
-    try {
-        Set-Content `
-            -Path $LogFile `
-            -Value "" `
-            -Encoding UTF8 `
-            -ErrorAction Stop
-    }
-    catch {
-        Write-Warning "Unable to initialize log file: $_"
-    }
-
-    Write-Log "=========================================="
+    Write-Log "========================================" "SUCCESS"
     Write-Log "InternetFailover started."
+    Write-Log "Console logging enabled."
+    Write-Log "========================================" "SUCCESS"
 
     # Wait for initial Ethernet availability.
 
@@ -217,7 +227,7 @@ try {
         Start-Sleep -Seconds $AdapterRetryInterval
     }
 
-    Write-Log "Ethernet initialized. IP: $script:EthernetIP"
+    Write-Log "Ethernet initialized. IP: $script:EthernetIP" "SUCCESS"
 
     # Initialize metric.
 
@@ -236,7 +246,7 @@ try {
 
     if ($CurrentMetric -eq $BackupMetric) {
         $script:Mode = "Backup"
-        Write-Log "Starting in BACKUP mode. Metric: $CurrentMetric"
+        Write-Log "Starting in BACKUP mode. Metric: $CurrentMetric" "WARNING"
     }
     else {
         $script:Mode = "Primary"
@@ -245,8 +255,10 @@ try {
             Set-EthernetMetric -Metric $PrimaryMetric
         }
 
-        Write-Log "Starting in PRIMARY mode. Metric: $PrimaryMetric"
+        Write-Log "Starting in PRIMARY mode. Metric: $PrimaryMetric" "SUCCESS"
     }
+
+    Show-Metrics
 
     Write-Log "Monitoring started."
 
@@ -302,6 +314,8 @@ try {
                             $script:SuccessCount = 0
 
                             Write-Log "Internet unavailable. Switching to BACKUP mode."
+
+                            Show-Metrics
                         }
                     }
                 }
@@ -324,7 +338,9 @@ try {
                         $script:FailureCount = 0
                         $script:SuccessCount = 0
 
-                        Write-Log "Internet restored. Switching to PRIMARY mode."
+                        Write-Log "Internet restored. Switching to PRIMARY mode." "SUCCESS"
+
+                        Show-Metrics
                     }
                 }
                 else {
