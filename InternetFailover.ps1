@@ -37,6 +37,22 @@ $LogFile = Join-Path $LogDirectory "InternetFailover.log"
 $script:EthernetIP = $null
 $script:EthernetIndex = $null
 
+# -------------------- STATISTICS VARIABLES ------------------
+
+$script:StartTime = $null
+
+$script:CurrentMode = $null
+$script:ModeStartTime = $null
+
+$script:PrimaryTime = [TimeSpan]::Zero
+$script:BackupTime = [TimeSpan]::Zero
+
+$script:BackupSwitchCount = 0
+$script:PrimarySwitchCount = 0
+
+$script:ErrorCount = 0
+$script:PingRequestCount = 0
+
 # -------------------- LOGGING --------------------------------
 
 function Write-Log {
@@ -93,6 +109,48 @@ function Initialize-Log {
         Write-Host "Log initialization failed: $_" -ForegroundColor Red
         return $false
     }
+}
+
+# -------------------- STATISTICS FUNCTIONS ------------------
+
+function Format-Duration {
+    param(
+        [TimeSpan]$Duration
+    )
+
+    $Hours = [int][Math]::Floor($Duration.TotalHours)
+
+    return "{0:00}:{1:00}:{2:00}" -f `
+        $Hours,
+        $Duration.Minutes,
+        $Duration.Seconds
+}
+
+function Update-ModeStatistics {
+    param(
+        [string]$NewMode
+    )
+
+    $Now = Get-Date
+
+    if ($script:CurrentMode -eq "PRIMARY") {
+
+        $script:PrimaryTime += ($Now - $script:ModeStartTime)
+    }
+    elseif ($script:CurrentMode -eq "BACKUP") {
+
+        $script:BackupTime += ($Now - $script:ModeStartTime)
+    }
+
+    if ($NewMode -eq "BACKUP") {
+        $script:BackupSwitchCount++
+    }
+    elseif ($NewMode -eq "PRIMARY") {
+        $script:PrimarySwitchCount++
+    }
+
+    $script:CurrentMode = $NewMode
+    $script:ModeStartTime = $Now
 }
 
 # -------------------- ETHERNET INITIALIZATION ----------------
@@ -232,6 +290,8 @@ try {
 
     $LogInitialized = $true
 
+    $script:StartTime = Get-Date
+
     Write-Log "InternetFailover v1.3.5 started." "SUCCESS"
 
     # Initialize Ethernet and cache its parameters
@@ -280,9 +340,12 @@ try {
 
     $AdapterWasUnavailable = $false
 
-    # Indicates whether backup metric still needs to be applied
-
     $BackupMetricPending = ($Mode -eq "BACKUP")
+
+    # Initialize mode statistics
+
+    $script:CurrentMode = $Mode
+    $script:ModeStartTime = Get-Date
 
     # -------------------- MAIN LOOP ---------------------------
 
