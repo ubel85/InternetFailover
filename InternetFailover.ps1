@@ -11,8 +11,17 @@ $successCount = 0
 Write-Host "Network monitoring started..." -ForegroundColor Cyan
 
 while ($true) {
-    # Get the Ethernet IP address
-    $ethIp = (Get-NetIPAddress -InterfaceAlias $InterfaceEthernet -AddressFamily IPv4 -ErrorAction SilentlyContinue | Select-Object -First 1).IPAddress
+    # Get a valid Ethernet IPv4 address, excluding APIPA and loopback
+    $ethIp = Get-NetIPAddress `
+        -InterfaceAlias $InterfaceEthernet `
+        -AddressFamily IPv4 `
+        -AddressState Preferred `
+        -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.IPAddress -notlike "169.254.*" -and
+            $_.IPAddress -ne "127.0.0.1"
+        } |
+        Select-Object -First 1 -ExpandProperty IPAddress
 
     $pingSuccess = $false
     if ($ethIp) {
