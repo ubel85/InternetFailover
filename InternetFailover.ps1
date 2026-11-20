@@ -1,35 +1,33 @@
 
-# ==================================================
-# InternetFailover v1.0.0
-# Automatic Ethernet / Mobile Internet Switching
-# ==================================================
-
-# ================= CONFIGURATION =================
+# ==========================================================
+# InternetFailover.ps1
+# Version: 1.0.0
+# Description: Automatic Internet Failover
+# ==========================================================
 
 $Version = "1.0.0"
 
+# ---------------- CONFIGURATION ----------------
+
 $InterfaceEthernet = "Ethernet"
 
-# Connectivity test hosts
-$TestHosts = @("1.1.1.1", "8.8.8.8")
+$TestHosts = @(
+    "1.1.1.1",
+    "8.8.8.8"
+)
 
-# Network interface metrics
 $PrimaryMetric = 10
 $BackupMetric  = 30
 
-# Consecutive check thresholds
 $FailThreshold    = 3
 $SuccessThreshold = 2
 
-# Check interval (seconds)
 $CheckInterval = 10
 $AdapterWaitInterval = 5
 
-# Log file located next to the script
 $LogFile = Join-Path $PSScriptRoot "InternetFailover.log"
 
-
-# ================= LOGGING =======================
+# ---------------- LOGGING ----------------
 
 function Write-Log {
     param(
@@ -48,8 +46,7 @@ function Write-Log {
     }
 }
 
-
-# ================= GET ETHERNET IPv4 ==============
+# ---------------- GET ETHERNET IPv4 ----------------
 
 function Get-EthernetIPv4 {
     param(
@@ -69,8 +66,7 @@ function Get-EthernetIPv4 {
     return $Address
 }
 
-
-# ================= INTERNET TEST =================
+# ---------------- INTERNET TEST ----------------
 
 function Test-EthernetInternet {
     param(
@@ -94,11 +90,12 @@ function Test-EthernetInternet {
     return $false
 }
 
-
-# ================= INITIALIZATION ================
+# ---------------- START ----------------
 
 Write-Log "=========================================="
-Write-Log "InternetFailover v$Version started."
+Write-Log "InternetFailover started. Version $Version"
+
+# ---------------- WAIT FOR ETHERNET ----------------
 
 $AdapterReady = $false
 $LastWaitLog = Get-Date
@@ -108,21 +105,22 @@ while (-not $AdapterReady) {
 
     try {
 
-        $adapter = Get-NetAdapter `
+        $Adapter = Get-NetAdapter `
             -Name $InterfaceEthernet `
             -ErrorAction Stop
 
-        if ($adapter.Status -eq "Up") {
+        if ($Adapter.Status -eq "Up") {
 
-            $interfaceIndex = $adapter.ifIndex
+            $InterfaceIndex = $Adapter.ifIndex
 
-            $ethIp = Get-EthernetIPv4 `
-                -InterfaceIndex $interfaceIndex
+            $EthernetIP = Get-EthernetIPv4 `
+                -InterfaceIndex $InterfaceIndex
 
-            if ($ethIp) {
+            if ($EthernetIP) {
                 $AdapterReady = $true
             }
         }
+
     }
     catch {
         # Adapter is not ready yet.
@@ -149,110 +147,103 @@ while (-not $AdapterReady) {
 }
 
 Write-Log "Ethernet adapter is ready."
-Write-Log "InterfaceIndex: $interfaceIndex"
-Write-Log "Ethernet IPv4: $ethIp"
+Write-Log "InterfaceIndex: $InterfaceIndex"
+Write-Log "Ethernet IPv4: $EthernetIP"
 
-$failCount = 0
-$successCount = 0
+# ---------------- INITIALIZE METRIC ----------------
 
-Write-Log "Network monitoring started."
+try {
 
+    Set-NetIPInterface `
+        -InterfaceIndex $InterfaceIndex `
+        -AddressFamily IPv4 `
+        -AutomaticMetric Disabled `
+        -ErrorAction Stop
 
-# ================= MAIN LOOP =====================
+    $CurrentMetric = (
+        Get-NetIPInterface `
+            -InterfaceIndex $InterfaceIndex `
+            -AddressFamily IPv4
+    ).InterfaceMetric
+
+    if ($CurrentMetric -eq $BackupMetric) {
+
+        $UsingBackup = $true
+
+        Write-Log "Starting in BACKUP mode. Metric: $CurrentMetric"
+
+    }
+    else {
+
+        $UsingBackup = $false
+
+        if ($CurrentMetric -ne $PrimaryMetric) {
+
+            Set-NetIPInterface `
+                -InterfaceIndex $InterfaceIndex `
+                -AddressFamily IPv4 `
+                -InterfaceMetric $PrimaryMetric `
+                -ErrorAction Stop
+        }
+
+        Write-Log "Starting in PRIMARY mode. Metric: $PrimaryMetric"
+    }
+
+}
+catch {
+
+    Write-Log "Metric initialization failed: $_" "ERROR"
+    exit 1
+}
+
+# ---------------- COUNTERS ----------------
+
+$FailCount = 0
+$SuccessCount = 0
+
+Write-Log "Monitoring started."
+
+# ---------------- MAIN LOOP ----------------
 
 while ($true) {
 
-    # Get the current valid Ethernet IPv4 address
+    $EthernetIP = Get-EthernetIPv4 `
+        -InterfaceIndex $InterfaceIndex
 
-    $ethIp = Get-EthernetIPv4 -InterfaceIndex $interfaceIndex
+    $InternetAvailable = $false
 
+    if ($EthernetIP) {
 
-    # Check connectivity specifically through Ethernet
-
-    $internetAvailable = $false
-
-    if ($ethIp) {
-        $internetAvailable = Test-EthernetInternet -SourceAddress $ethIp
+        $InternetAvailable = Test-EthernetInternet `
+            -SourceAddress $EthernetIP
     }
 
+    # ---------- INTERNET AVAILABLE ----------
 
-    # Get the current Ethernet interface metric
+    if ($InternetAvailable) {
 
-    $interface = Get-NetIPInterface `
-        -InterfaceIndex $interfaceIndex `
-        -AddressFamily IPv4 `
-        -ErrorAction SilentlyContinue
+        $FailCount = 0
+        $SuccessCount++
 
-    if (-not $interface) {
-
-        Write-Log "Failed to retrieve Ethernet interface settings." "ERROR"
-
-        Start-Sleep -Seconds $CheckInterval
-        continue
-    }
-
-    $currentMetric = $interface.InterfaceMetric
-
-
-    # ==============================================
-    # ETHERNET CONNECTION LOST
-    # ==============================================
-
-    if (-not $internetAvailable) {
-
-        $successCount = 0
-        $failCount++
-
-        if ($failCount -ge $FailThreshold -and
-            $currentMetric -eq $PrimaryMetric) {
+        if (
+            $UsingBackup -and
+            $SuccessCount -ge $SuccessThreshold
+        ) {
 
             try {
 
                 Set-NetIPInterface `
-                    -InterfaceIndex $interfaceIndex `
+                    -InterfaceIndex $InterfaceIndex `
                     -AddressFamily IPv4 `
-                    -AutomaticMetric Disabled `
-                    -InterfaceMetric $BackupMetric `
-                    -ErrorAction Stop
-
-                Write-Log "Ethernet connection lost. Switching to backup." "WARNING"
-
-                $failCount = 0
-                $successCount = 0
-            }
-            catch {
-
-                Write-Log "Failover error: $_" "ERROR"
-            }
-        }
-    }
-
-
-    # ==============================================
-    # ETHERNET CONNECTION RESTORED
-    # ==============================================
-
-    else {
-
-        $failCount = 0
-        $successCount++
-
-        if ($successCount -ge $SuccessThreshold -and
-            $currentMetric -eq $BackupMetric) {
-
-            try {
-
-                Set-NetIPInterface `
-                    -InterfaceIndex $interfaceIndex `
-                    -AddressFamily IPv4 `
-                    -AutomaticMetric Disabled `
                     -InterfaceMetric $PrimaryMetric `
                     -ErrorAction Stop
 
-                Write-Log "Ethernet connection restored. Switching to primary." "SUCCESS"
+                $UsingBackup = $false
 
-                $failCount = 0
-                $successCount = 0
+                Write-Log "Internet restored. Switching to PRIMARY mode. Metric: $PrimaryMetric"
+
+                $SuccessCount = 0
+                $FailCount = 0
             }
             catch {
 
@@ -261,10 +252,39 @@ while ($true) {
         }
     }
 
+    # ---------- INTERNET UNAVAILABLE ----------
 
-    # ==============================================
-    # WAIT BEFORE NEXT CHECK
-    # ==============================================
+    else {
+
+        $SuccessCount = 0
+        $FailCount++
+
+        if (
+            (-not $UsingBackup) -and
+            $FailCount -ge $FailThreshold
+        ) {
+
+            try {
+
+                Set-NetIPInterface `
+                    -InterfaceIndex $InterfaceIndex `
+                    -AddressFamily IPv4 `
+                    -InterfaceMetric $BackupMetric `
+                    -ErrorAction Stop
+
+                $UsingBackup = $true
+
+                Write-Log "Internet unavailable. Switching to BACKUP mode. Metric: $BackupMetric"
+
+                $FailCount = 0
+                $SuccessCount = 0
+            }
+            catch {
+
+                Write-Log "Failover error: $_" "ERROR"
+            }
+        }
+    }
 
     Start-Sleep -Seconds $CheckInterval
 }
