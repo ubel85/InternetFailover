@@ -23,6 +23,7 @@ $SuccessThreshold = 2
 
 # Check interval (seconds)
 $CheckInterval = 10
+$AdapterWaitInterval = 5
 
 # Log file located next to the script
 $LogFile = Join-Path $PSScriptRoot "InternetFailover.log"
@@ -99,26 +100,57 @@ function Test-EthernetInternet {
 Write-Log "=========================================="
 Write-Log "InternetFailover v$Version started."
 
-try {
-    $adapter = Get-NetAdapter `
-        -Name $InterfaceEthernet `
-        -ErrorAction Stop
+$AdapterReady = $false
+$LastWaitLog = Get-Date
+$WaitMessageWritten = $false
 
-    $interfaceIndex = $adapter.ifIndex
+while (-not $AdapterReady) {
 
-    $interface = Get-NetIPInterface `
-        -InterfaceIndex $interfaceIndex `
-        -AddressFamily IPv4 `
-        -ErrorAction Stop
+    try {
 
-    Write-Log "Ethernet: $InterfaceEthernet"
-    Write-Log "Interface Index: $interfaceIndex"
-    Write-Log "Initial metric: $($interface.InterfaceMetric)"
+        $adapter = Get-NetAdapter `
+            -Name $InterfaceEthernet `
+            -ErrorAction Stop
+
+        if ($adapter.Status -eq "Up") {
+
+            $interfaceIndex = $adapter.ifIndex
+
+            $ethIp = Get-EthernetIPv4 `
+                -InterfaceIndex $interfaceIndex
+
+            if ($ethIp) {
+                $AdapterReady = $true
+            }
+        }
+    }
+    catch {
+        # Adapter is not ready yet.
+    }
+
+    if (-not $AdapterReady) {
+
+        if (-not $WaitMessageWritten) {
+
+            Write-Log "Waiting for Ethernet adapter and IPv4 address..."
+
+            $WaitMessageWritten = $true
+            $LastWaitLog = Get-Date
+        }
+        elseif (((Get-Date) - $LastWaitLog).TotalSeconds -ge 60) {
+
+            Write-Log "Still waiting for Ethernet adapter..."
+
+            $LastWaitLog = Get-Date
+        }
+
+        Start-Sleep -Seconds $AdapterWaitInterval
+    }
 }
-catch {
-    Write-Log "Initialization error: $_" "ERROR"
-    exit
-}
+
+Write-Log "Ethernet adapter is ready."
+Write-Log "InterfaceIndex: $interfaceIndex"
+Write-Log "Ethernet IPv4: $ethIp"
 
 $failCount = 0
 $successCount = 0
@@ -187,7 +219,6 @@ while ($true) {
 
                 $failCount = 0
                 $successCount = 0
-
             }
             catch {
 
@@ -222,7 +253,6 @@ while ($true) {
 
                 $failCount = 0
                 $successCount = 0
-
             }
             catch {
 
