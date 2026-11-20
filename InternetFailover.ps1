@@ -12,12 +12,23 @@ function Test-InternetViaInterface($Alias) {
 
         if (-not $IP) { return $false }
 
-        return Test-NetConnection `
-            -ComputerName "1.1.1.1" `
-            -Port 443 `
-            -ConstrainSourceAddress $IP `
-            -InformationLevel Quiet `
-            -WarningAction SilentlyContinue
+        $client = New-Object System.Net.Sockets.TcpClient
+        $localIP = [System.Net.IPAddress]::Parse($IP)
+        $client.Client.Bind(
+            [System.Net.IPEndPoint]::new($localIP, 0)
+        )
+
+        $async = $client.BeginConnect("1.1.1.1", 443, $null, $null)
+        $success = $async.AsyncWaitHandle.WaitOne(5000, $false)
+
+        if ($success -and $client.Connected) {
+            $client.EndConnect($async)
+            $client.Close()
+            return $true
+        }
+
+        $client.Close()
+        return $false
     }
     catch {
         return $false
@@ -29,26 +40,18 @@ while ($true) {
     $USBOK = Test-InternetViaInterface $USB
 
     if ($ProviderOK) {
-        Set-NetIPInterface -InterfaceAlias $Provider `
-            -AddressFamily IPv4 -InterfaceMetric 10
-
-        Set-NetIPInterface -InterfaceAlias $USB `
-            -AddressFamily IPv4 -InterfaceMetric 50
-
-        Write-Host "$(Get-Date -Format T) Провайдер — основний"
+        Set-NetIPInterface -InterfaceAlias $Provider -AddressFamily IPv4 -InterfaceMetric 10
+        Set-NetIPInterface -InterfaceAlias $USB -AddressFamily IPv4 -InterfaceMetric 50
+        Write-Host "Provider: PRIMARY"
     }
     elseif ($USBOK) {
-        Set-NetIPInterface -InterfaceAlias $Provider `
-            -AddressFamily IPv4 -InterfaceMetric 50
-
-        Set-NetIPInterface -InterfaceAlias $USB `
-            -AddressFamily IPv4 -InterfaceMetric 10
-
-        Write-Host "$(Get-Date -Format T) USB — резервний канал"
+        Set-NetIPInterface -InterfaceAlias $Provider -AddressFamily IPv4 -InterfaceMetric 50
+        Set-NetIPInterface -InterfaceAlias $USB -AddressFamily IPv4 -InterfaceMetric 10
+        Write-Host "USB: BACKUP"
     }
     else {
-        Write-Host "$(Get-Date -Format T) Обидва канали недоступні"
+        Write-Host "Both connections unavailable"
     }
 
-    Start-Sleep -Seconds 10
+    Start-Sleep -Seconds 300
 }
