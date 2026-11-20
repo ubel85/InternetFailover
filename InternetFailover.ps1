@@ -5,7 +5,7 @@
 # Backup: USB Tethering
 # ============================================================
 
-# ---------------- CONFIGURATION ----------------
+# -------------------- CONFIGURATION -------------------------
 
 $InterfaceEthernet = "Ethernet"
 
@@ -32,12 +32,12 @@ $MutexName = "Global\InternetFailoverMutex"
 $LogDirectory = [Environment]::GetFolderPath("Desktop")
 $LogFile = Join-Path $LogDirectory "InternetFailover.log"
 
-# ---------------- SCRIPT VARIABLES ----------------
+# -------------------- SCRIPT VARIABLES ----------------------
 
 $script:EthernetIP = $null
 $script:EthernetIndex = $null
 
-# ---------------- LOGGING ----------------
+# -------------------- LOGGING --------------------------------
 
 function Write-Log {
     param(
@@ -46,39 +46,56 @@ function Write-Log {
     )
 
     $Time = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+
     $LogMessage = "[$Time] [$Level] $Message"
 
     switch ($Level) {
-        "ERROR"   { $Color = "Red" }
-        "WARNING" { $Color = "Yellow" }
-        "SUCCESS" { $Color = "Green" }
-        default   { $Color = "Gray" }
-    }
+        "SUCCESS" {
+            Write-Host $LogMessage -ForegroundColor Green
+        }
 
-    Write-Host $LogMessage -ForegroundColor $Color
+        "WARNING" {
+            Write-Host $LogMessage -ForegroundColor Yellow
+        }
+
+        "ERROR" {
+            Write-Host $LogMessage -ForegroundColor Red
+        }
+
+        default {
+            Write-Host $LogMessage -ForegroundColor Gray
+        }
+    }
 
     try {
         Add-Content `
-            -Path $LogFile `
+            -LiteralPath $LogFile `
             -Value $LogMessage `
             -Encoding UTF8 `
             -ErrorAction Stop
     }
     catch {
-        Write-Warning "Unable to write log: $($_.Exception.Message)"
+        Write-Host "Cannot write to log file: $_" -ForegroundColor Red
     }
 }
 
 function Initialize-Log {
+    try {
+        Set-Content `
+            -LiteralPath $LogFile `
+            -Value "" `
+            -Encoding UTF8 `
+            -ErrorAction Stop
 
-    Set-Content `
-        -Path $LogFile `
-        -Value $null `
-        -Encoding UTF8 `
-        -ErrorAction Stop
+        return $true
+    }
+    catch {
+        Write-Host "Log initialization failed: $_" -ForegroundColor Red
+        return $false
+    }
 }
 
-# ---------------- ETHERNET INITIALIZATION ----------------
+# -------------------- ETHERNET INITIALIZATION ----------------
 
 function Initialize-Ethernet {
 
@@ -94,7 +111,7 @@ function Initialize-Ethernet {
             return $false
         }
 
-        $IP = Get-NetIPAddress `
+        $IPAddress = Get-NetIPAddress `
             -InterfaceIndex $Adapter.InterfaceIndex `
             -AddressFamily IPv4 `
             -ErrorAction SilentlyContinue |
@@ -104,12 +121,12 @@ function Initialize-Ethernet {
             } |
             Select-Object -First 1
 
-        if (-not $IP) {
+        if (-not $IPAddress) {
             $script:EthernetIP = $null
             return $false
         }
 
-        $script:EthernetIP = $IP.IPAddress
+        $script:EthernetIP = $IPAddress.IPAddress
 
         return $true
     }
@@ -119,7 +136,7 @@ function Initialize-Ethernet {
     }
 }
 
-# ---------------- INTERNET TEST ----------------
+# -------------------- INTERNET CHECK -------------------------
 
 function Test-PrimaryInternet {
 
@@ -145,7 +162,7 @@ function Test-PrimaryInternet {
     return $false
 }
 
-# ---------------- CHANGE ETHERNET METRIC ----------------
+# -------------------- CHANGE ETHERNET METRIC -----------------
 
 function Set-EthernetMetric {
     param(
@@ -173,7 +190,7 @@ function Set-EthernetMetric {
     }
 }
 
-# ---------------- SHOW METRICS ----------------
+# -------------------- SHOW NETWORK METRICS -------------------
 
 function Show-Metrics {
 
@@ -200,15 +217,15 @@ function Show-Metrics {
     }
 }
 
-# ---------------- MAIN ----------------
+# -------------------- MUTEX ----------------------------------
 
+$Mutex = $null
 $MutexOwned = $false
 $LogInitialized = $false
-$Mutex = $null
+
+# -------------------- MAIN -----------------------------------
 
 try {
-
-    # Prevent concurrent instances.
 
     $Mutex = New-Object System.Threading.Mutex(
         $false,
@@ -223,36 +240,39 @@ try {
     }
 
     if (-not $MutexOwned) {
-        Write-Host "Another InternetFailover instance is already running."
+        Write-Host "InternetFailover is already running." -ForegroundColor Yellow
         return
     }
 
-    # Initialize logging.
+    # Initialize logging after acquiring mutex.
 
-    Initialize-Log
+    if (-not (Initialize-Log)) {
+        throw "Unable to initialize logging."
+    }
+
     $LogInitialized = $true
 
     Write-Log "========================================"
     Write-Log "InternetFailover v1.3.2 started."
     Write-Log "========================================"
 
-    # Wait for Ethernet initialization.
+    # Initialize Ethernet.
 
-    $WaitingForEthernet = $false
+    $WaitingForEthernet = $true
 
     while (-not (Initialize-Ethernet)) {
 
-        if (-not $WaitingForEthernet) {
+        if ($WaitingForEthernet) {
             Write-Log "Waiting for Ethernet adapter and IPv4 address..." "WARNING"
-            $WaitingForEthernet = $true
+            $WaitingForEthernet = $false
         }
 
         Start-Sleep -Seconds $AdapterRetryInterval
     }
 
-    Write-Log "Ethernet initialized. IP: $script:EthernetIP" "SUCCESS"
+    Write-Log "Ethernet initialized. IP: $script:EthernetIP | Index: $script:EthernetIndex" "SUCCESS"
 
-    # Detect initial mode.
+    # Determine initial mode.
 
     $CurrentMetric = Get-NetIPInterface `
         -InterfaceIndex $script:EthernetIndex `
@@ -280,7 +300,7 @@ try {
 
     $AdapterWasUnavailable = $false
 
-    # ---------------- MAIN LOOP ----------------
+    # -------------------- MAIN LOOP ---------------------------
 
     while ($true) {
 
@@ -349,15 +369,13 @@ try {
             }
         }
 
-        # Test primary connection.
+        $PrimaryAvailable = Test-PrimaryInternet
 
-        $InternetAvailable = Test-PrimaryInternet
-
-        # ---------------- PRIMARY MODE ----------------
+        # -------------------- PRIMARY MODE --------------------
 
         if ($Mode -eq "Primary") {
 
-            if ($InternetAvailable) {
+            if ($PrimaryAvailable) {
 
                 $FailureCount = 0
             }
@@ -384,11 +402,11 @@ try {
             }
         }
 
-        # ---------------- BACKUP MODE ----------------
+        # -------------------- BACKUP MODE ---------------------
 
         elseif ($Mode -eq "Backup") {
 
-            if ($InternetAvailable) {
+            if ($PrimaryAvailable) {
 
                 $SuccessCount++
 
@@ -416,15 +434,21 @@ try {
         }
     }
 }
+
+# -------------------- ERROR HANDLING -------------------------
+
 catch {
 
     if ($LogInitialized) {
-        Write-Log "Fatal error: $($_.Exception.Message)" "ERROR"
+        Write-Log "Fatal error: $_" "ERROR"
     }
     else {
-        Write-Host "Fatal error: $($_.Exception.Message)" -ForegroundColor Red
+        Write-Host "Fatal error: $_" -ForegroundColor Red
     }
 }
+
+# -------------------- CLEANUP --------------------------------
+
 finally {
 
     if ($MutexOwned) {
