@@ -37,6 +37,9 @@ while ($true) {
             Set-NetIPInterface -InterfaceAlias $InterfaceEthernet -InterfaceMetric 30
             $time = Get-Date -Format "HH:mm:ss"
             Write-Host "[$time] Ethernet connection lost. Switching to backup..." -ForegroundColor Yellow
+
+            # Reset failure counter after switching
+            $failCount = 0
         }
     } else {
         $failCount = 0
@@ -47,6 +50,9 @@ while ($true) {
             Set-NetIPInterface -InterfaceAlias $InterfaceEthernet -InterfaceMetric 10
             $time = Get-Date -Format "HH:mm:ss"
             Write-Host "[$time] Ethernet connection restored. Switching to primary..." -ForegroundColor Green
+
+            # Reset success counter after restoring
+            $successCount = 0
         }
     }
 
