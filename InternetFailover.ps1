@@ -89,18 +89,13 @@ function Initialize-Log {
 function Initialize-Ethernet {
 
     try {
-
         $Adapter = Get-NetAdapter `
             -Name $InterfaceEthernet `
             -ErrorAction Stop
 
         if ($Adapter.Status -ne "Up") {
-
             $script:EthernetIndex = $Adapter.InterfaceIndex
             $script:EthernetIP = $null
-
-            Write-Log "Ethernet adapter is not UP." "WARNING"
-
             return $false
         }
 
@@ -115,12 +110,8 @@ function Initialize-Ethernet {
             Select-Object -First 1
 
         if (-not $IP) {
-
             $script:EthernetIndex = $Adapter.InterfaceIndex
             $script:EthernetIP = $null
-
-            Write-Log "Ethernet IPv4 address not found." "WARNING"
-
             return $false
         }
 
@@ -130,9 +121,7 @@ function Initialize-Ethernet {
         return $true
     }
     catch {
-
-        Write-Log "Ethernet initialization error: $($_.Exception.Message)" "ERROR"
-
+        $script:EthernetIP = $null
         return $false
     }
 }
@@ -159,9 +148,7 @@ function Test-PrimaryInternet {
 
         # Only a real Echo Reply containing TTL counts as success.
         if ($Response -match '(?i)\bTTL\s*=\s*\d+') {
-
             Write-Log "Successful reply from $HostAddress." "SUCCESS"
-
             return $true
         }
 
@@ -174,13 +161,11 @@ function Test-PrimaryInternet {
 # ---------------- CHANGE ETHERNET METRIC ----------------
 
 function Set-EthernetMetric {
-
     param(
         [int]$Metric
     )
 
     try {
-
         if (-not $script:EthernetIndex) {
             Write-Log "Ethernet interface index unavailable." "ERROR"
             return $false
@@ -194,13 +179,10 @@ function Set-EthernetMetric {
             -ErrorAction Stop
 
         Write-Log "Ethernet metric changed to $Metric." "SUCCESS"
-
         return $true
     }
     catch {
-
         Write-Log "Metric change failed: $($_.Exception.Message)" "ERROR"
-
         return $false
     }
 }
@@ -239,13 +221,9 @@ try {
     }
 
     if (-not $MutexAcquired) {
-
         Write-Log "Another InternetFailover instance is already running." "WARNING"
-
         return
     }
-
-    # Initialize log for this session.
 
     Initialize-Log
 
@@ -256,9 +234,14 @@ try {
 
     # Initial adapter initialization
 
+    $WaitingForEthernet = $false
+
     while (-not (Initialize-Ethernet)) {
 
-        Write-Log "Retrying Ethernet initialization in $AdapterRetryInterval seconds..." "WARNING"
+        if (-not $WaitingForEthernet) {
+            Write-Log "Waiting for Ethernet adapter and IPv4 address..." "WARNING"
+            $WaitingForEthernet = $true
+        }
 
         Start-Sleep -Seconds $AdapterRetryInterval
     }
@@ -273,15 +256,11 @@ try {
         Select-Object -ExpandProperty InterfaceMetric
 
     if ($CurrentMetric -ge $BackupMetric) {
-
         $script:Mode = "Backup"
-
         Write-Log "Initial mode: BACKUP. Ethernet metric: $CurrentMetric" "WARNING"
     }
     else {
-
         $script:Mode = "Primary"
-
         Write-Log "Initial mode: PRIMARY. Ethernet metric: $CurrentMetric" "SUCCESS"
     }
 
@@ -292,26 +271,21 @@ try {
     while ($true) {
 
         if ($script:Mode -eq "Primary") {
-
             Start-Sleep -Seconds $PrimaryCheckInterval
         }
         else {
-
             Start-Sleep -Seconds $BackupCheckInterval
         }
 
         Write-Log "Checking primary internet..."
 
-        # Refresh adapter information
+        $AdapterAvailable = Initialize-Ethernet
 
-        if (-not (Initialize-Ethernet)) {
-
+        if (-not $AdapterAvailable) {
             Write-Log "Ethernet unavailable." "WARNING"
-
             $InternetAvailable = $false
         }
         else {
-
             $InternetAvailable = Test-PrimaryInternet
         }
 
@@ -320,13 +294,10 @@ try {
         if ($script:Mode -eq "Primary") {
 
             if ($InternetAvailable) {
-
                 $script:FailureCount = 0
-
                 Write-Log "Primary internet is available." "SUCCESS"
             }
             else {
-
                 $script:FailureCount++
 
                 Write-Log "Primary internet unavailable. Failure $script:FailureCount/$FailureThreshold" "WARNING"
@@ -336,12 +307,9 @@ try {
                     Write-Log "Failure threshold reached. Switching to BACKUP." "WARNING"
 
                     if (Set-EthernetMetric -Metric $BackupMetric) {
-
                         $script:Mode = "Backup"
-
                         $script:FailureCount = 0
                         $script:SuccessCount = 0
-
                         Show-Metrics
                     }
                 }
@@ -353,7 +321,6 @@ try {
         elseif ($script:Mode -eq "Backup") {
 
             if ($InternetAvailable) {
-
                 $script:SuccessCount++
 
                 Write-Log "Primary internet restored. Success $script:SuccessCount/$SuccessThreshold" "SUCCESS"
@@ -363,33 +330,26 @@ try {
                     Write-Log "Success threshold reached. Switching to PRIMARY." "SUCCESS"
 
                     if (Set-EthernetMetric -Metric $PrimaryMetric) {
-
                         $script:Mode = "Primary"
-
                         $script:FailureCount = 0
                         $script:SuccessCount = 0
-
                         Show-Metrics
                     }
                 }
             }
             else {
-
                 $script:SuccessCount = 0
-
                 Write-Log "Primary internet still unavailable. Staying on BACKUP." "WARNING"
             }
         }
     }
 }
 catch {
-
     Write-Log "Fatal error: $($_.Exception.Message)" "ERROR"
 }
 finally {
 
     if ($script:Mutex) {
-
         try {
             $script:Mutex.ReleaseMutex()
         }
