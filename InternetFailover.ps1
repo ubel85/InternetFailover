@@ -153,6 +153,46 @@ function Update-ModeStatistics {
     $script:ModeStartTime = $Now
 }
 
+function Write-FinalStatistics {
+
+    $EndTime = Get-Date
+
+    $TotalRuntime = $EndTime - $script:StartTime
+
+    # Include time spent in the final mode
+
+    if ($script:CurrentMode -eq "PRIMARY") {
+
+        $script:PrimaryTime += ($EndTime - $script:ModeStartTime)
+    }
+    elseif ($script:CurrentMode -eq "BACKUP") {
+
+        $script:BackupTime += ($EndTime - $script:ModeStartTime)
+    }
+
+    Write-Log "========== FINAL STATISTICS =========="
+
+    Write-Log "Total runtime: $(Format-Duration $TotalRuntime)"
+
+    Write-Log "BACKUP switches: $script:BackupSwitchCount"
+
+    Write-Log "PRIMARY returns: $script:PrimarySwitchCount"
+
+    Write-Log "Time in PRIMARY: $(Format-Duration $script:PrimaryTime)"
+
+    Write-Log "Time in BACKUP: $(Format-Duration $script:BackupTime)"
+
+    Write-Log "Errors: $script:ErrorCount"
+
+    Write-Log "Ping requests: $script:PingRequestCount"
+
+    if ($script:CurrentMode) {
+        Write-Log "Final mode: $script:CurrentMode"
+    }
+
+    Write-Log "======================================"
+}
+
 # -------------------- ETHERNET INITIALIZATION ----------------
 
 function Initialize-Ethernet {
@@ -233,6 +273,8 @@ function Set-EthernetMetric {
         return $true
     }
     catch {
+        $script:ErrorCount++
+
         Write-Log "Failed to change Ethernet metric to $Metric. Error: $_" "ERROR"
         return $false
     }
@@ -514,6 +556,8 @@ try {
 
 catch {
 
+    $script:ErrorCount++
+
     if ($LogInitialized) {
 
         Write-Log "Fatal error: $_" "ERROR"
@@ -531,6 +575,8 @@ finally {
     if ($MutexOwned) {
 
         if ($LogInitialized) {
+
+            Write-FinalStatistics
 
             Write-Log "InternetFailover stopped." "WARNING"
         }
