@@ -1,4 +1,3 @@
-
 # ============================================================
 # InternetFailover - Toast Application Registration
 # Windows PowerShell 5.1+
@@ -185,6 +184,23 @@ public static class ToastShortcutPropertyStore
 
 function Register-ToastApplication {
 
+    if (Test-Path -LiteralPath $ShortcutPath -PathType Leaf) {
+        $ExistingAppID = $null
+
+        try {
+            $ExistingAppID = [ToastShortcutPropertyStore]::GetAppId(
+                $ShortcutPath
+            )
+        }
+        catch {
+            # An unreadable or invalid shortcut will be recreated.
+        }
+
+        if ($ExistingAppID -ceq $AppID) {
+            return $false
+        }
+    }
+
     if (-not (Test-Path -LiteralPath $ShortcutDirectory)) {
         New-Item -ItemType Directory `
             -Path $ShortcutDirectory `
@@ -192,8 +208,8 @@ function Register-ToastApplication {
     }
 
     $PowerShellPath = Join-Path $PSHOME "powershell.exe"
-
     $Shell = New-Object -ComObject WScript.Shell
+    $Shortcut = $null
 
     try {
         $Shortcut = $Shell.CreateShortcut($ShortcutPath)
@@ -226,15 +242,23 @@ function Register-ToastApplication {
         $ShortcutPath
     )
 
-    if ($RegisteredAppID -ne $AppID) {
+    if ($RegisteredAppID -cne $AppID) {
         throw "Toast application registration verification failed."
     }
 
-    Write-Host "Toast application registered successfully."
-    Write-Host "AppID: $RegisteredAppID"
-    Write-Host "Shortcut: $ShortcutPath"
+    return $true
 }
 
 # -------------------- EXECUTION -----------------------------
 
-Register-ToastApplication
+$RegistrationPerformed = Register-ToastApplication
+
+if ($RegistrationPerformed) {
+    Write-Host "Toast application registered successfully."
+}
+else {
+    Write-Host "Toast application is already registered."
+}
+
+Write-Host "AppID: $AppID"
+Write-Host "Shortcut: $ShortcutPath"
