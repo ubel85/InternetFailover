@@ -1,7 +1,7 @@
 
 # ============================================================
 # InternetFailover v1.3.1
-# Console logging only
+# Console and file logging
 # ============================================================
 
 # ---------------- CONFIGURATION ----------------
@@ -28,6 +28,9 @@ $PingTimeout = 1500
 
 $MutexName = "Global\InternetFailoverMutex"
 
+$LogDirectory = [Environment]::GetFolderPath("Desktop")
+$LogFile = Join-Path $LogDirectory "InternetFailover.log"
+
 # ---------------- GLOBAL VARIABLES ----------------
 
 $script:EthernetIndex = $null
@@ -49,23 +52,36 @@ function Write-Log {
     )
 
     $Time = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
+    $LogMessage = "[$Time] [$Level] $Message"
 
     switch ($Level) {
-        "ERROR" {
-            $Color = "Red"
-        }
-        "WARNING" {
-            $Color = "Yellow"
-        }
-        "SUCCESS" {
-            $Color = "Green"
-        }
-        default {
-            $Color = "White"
-        }
+        "ERROR"   { $Color = "Red" }
+        "WARNING" { $Color = "Yellow" }
+        "SUCCESS" { $Color = "Green" }
+        default   { $Color = "Gray" }
     }
 
-    Write-Host "[$Time] [$Level] $Message" -ForegroundColor $Color
+    Write-Host $LogMessage -ForegroundColor $Color
+
+    try {
+        Add-Content `
+            -Path $LogFile `
+            -Value $LogMessage `
+            -Encoding UTF8 `
+            -ErrorAction Stop
+    }
+    catch {
+        Write-Warning "Unable to write log: $($_.Exception.Message)"
+    }
+}
+
+function Initialize-Log {
+
+    Set-Content `
+        -Path $LogFile `
+        -Value $null `
+        -Encoding UTF8 `
+        -ErrorAction Stop
 }
 
 # ---------------- ADAPTER INITIALIZATION ----------------
@@ -112,7 +128,6 @@ function Initialize-Ethernet {
         $script:EthernetIP = $IP.IPAddress
 
         return $true
-
     }
     catch {
 
@@ -181,7 +196,6 @@ function Set-EthernetMetric {
         Write-Log "Ethernet metric changed to $Metric." "SUCCESS"
 
         return $true
-
     }
     catch {
 
@@ -231,9 +245,13 @@ try {
         return
     }
 
+    # Initialize log for this session.
+
+    Initialize-Log
+
     Write-Log "========================================" "SUCCESS"
     Write-Log "InternetFailover v1.3.1 started."
-    Write-Log "Console logging enabled."
+    Write-Log "Console and file logging enabled."
     Write-Log "========================================" "SUCCESS"
 
     # Initial adapter initialization
@@ -276,7 +294,6 @@ try {
         if ($script:Mode -eq "Primary") {
 
             Start-Sleep -Seconds $PrimaryCheckInterval
-
         }
         else {
 
@@ -292,7 +309,6 @@ try {
             Write-Log "Ethernet unavailable." "WARNING"
 
             $InternetAvailable = $false
-
         }
         else {
 
