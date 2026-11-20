@@ -1,10 +1,9 @@
 
 # ============================================================
-# InternetFailover v1.3.4
+# InternetFailover v1.3.5
 # Primary: Ethernet
 # Backup: USB Tethering
 # ============================================================
-
 
 # -------------------- CONFIGURATION -------------------------
 
@@ -33,12 +32,10 @@ $MutexName = "Global\InternetFailoverMutex"
 $LogDirectory = [Environment]::GetFolderPath("Desktop")
 $LogFile = Join-Path $LogDirectory "InternetFailover.log"
 
-
 # -------------------- SCRIPT VARIABLES ----------------------
 
 $script:EthernetIP = $null
 $script:EthernetIndex = $null
-
 
 # -------------------- LOGGING --------------------------------
 
@@ -82,7 +79,6 @@ function Write-Log {
     }
 }
 
-
 function Initialize-Log {
     try {
         Set-Content `
@@ -99,7 +95,6 @@ function Initialize-Log {
     }
 }
 
-
 # -------------------- ETHERNET INITIALIZATION ----------------
 
 function Initialize-Ethernet {
@@ -107,9 +102,6 @@ function Initialize-Ethernet {
     $Adapter = Get-NetAdapter `
         -Name $InterfaceEthernet `
         -ErrorAction SilentlyContinue
-
-    # Adapter status is intentionally not checked.
-    # An adapter may have an IP address even when Status is Disconnected.
 
     if (-not $Adapter) {
         return $false
@@ -137,7 +129,6 @@ function Initialize-Ethernet {
     return $true
 }
 
-
 # -------------------- INTERNET CHECK -------------------------
 
 function Test-PrimaryInternet {
@@ -164,7 +155,6 @@ function Test-PrimaryInternet {
     return $false
 }
 
-
 # -------------------- CHANGE ETHERNET METRIC ----------------
 
 function Set-EthernetMetric {
@@ -188,17 +178,13 @@ function Set-EthernetMetric {
     }
 }
 
-
 # -------------------- SHOW NETWORK METRICS -------------------
 
 function Show-Metrics {
 
     $Interfaces = Get-NetIPInterface `
         -AddressFamily IPv4 `
-        -ErrorAction SilentlyContinue |
-        Where-Object {
-            $_.ConnectionState -eq "Connected"
-        }
+        -ErrorAction SilentlyContinue
 
     foreach ($Interface in $Interfaces) {
 
@@ -211,14 +197,12 @@ function Show-Metrics {
     }
 }
 
-
 # -------------------- MUTEX ----------------------------------
 
 $Mutex = New-Object System.Threading.Mutex($false, $MutexName)
 
 $MutexOwned = $false
 $LogInitialized = $false
-
 
 # -------------------- MAIN -----------------------------------
 
@@ -240,7 +224,6 @@ try {
         return
     }
 
-
     # Initialize log after acquiring mutex
 
     if (-not (Initialize-Log)) {
@@ -249,8 +232,7 @@ try {
 
     $LogInitialized = $true
 
-    Write-Log "InternetFailover v1.3.4 started." "SUCCESS"
-
+    Write-Log "InternetFailover v1.3.5 started." "SUCCESS"
 
     # Initialize Ethernet and cache its parameters
 
@@ -269,7 +251,6 @@ try {
     Write-Log "Ethernet initialized. IP: $script:EthernetIP | Index: $script:EthernetIndex" "SUCCESS"
 
     Show-Metrics
-
 
     # Determine initial mode
 
@@ -292,7 +273,6 @@ try {
         Write-Log "Initial mode: PRIMARY. Ethernet metric: $CurrentMetric" "SUCCESS"
     }
 
-
     # Initialize counters and state
 
     $FailureCount = 0
@@ -303,7 +283,6 @@ try {
     # Indicates whether backup metric still needs to be applied
 
     $BackupMetricPending = ($Mode -eq "BACKUP")
-
 
     # -------------------- MAIN LOOP ---------------------------
 
@@ -318,9 +297,7 @@ try {
             Start-Sleep -Seconds $BackupCheckInterval
         }
 
-
-        # Check whether adapter exists.
-        # Do not use Status to determine availability.
+        # Check whether adapter exists
 
         $Adapter = Get-NetAdapter `
             -Name $InterfaceEthernet `
@@ -357,7 +334,6 @@ try {
             continue
         }
 
-
         # Refresh cached parameters only after adapter recovery
 
         if ($AdapterWasUnavailable) {
@@ -375,7 +351,6 @@ try {
             }
         }
 
-
         # Apply backup metric when necessary
 
         if ($Mode -eq "BACKUP" -and $BackupMetricPending) {
@@ -388,11 +363,9 @@ try {
             }
         }
 
-
         # Check primary internet connection
 
         $PrimaryAvailable = Test-PrimaryInternet
-
 
         # -------------------- PRIMARY MODE --------------------
 
@@ -428,7 +401,6 @@ try {
                 }
             }
         }
-
 
         # -------------------- BACKUP MODE ---------------------
 
@@ -467,7 +439,6 @@ try {
     }
 }
 
-
 # -------------------- ERROR HANDLING -------------------------
 
 catch {
@@ -481,7 +452,6 @@ catch {
         Write-Host "Fatal error: $_" -ForegroundColor Red
     }
 }
-
 
 # -------------------- CLEANUP --------------------------------
 
