@@ -195,36 +195,67 @@ function Write-FinalStatistics {
 
 # -------------------- ETHERNET INITIALIZATION ----------------
 
+# Get adapter through .NET
+
+function Get-EthernetAdapter {
+
+    try {
+        return [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
+            Where-Object {
+                $_.Name -eq $InterfaceEthernet
+            } |
+            Select-Object -First 1
+    }
+    catch {
+        return $null
+    }
+}
+
+# Initialize adapter parameters through .NET
+
 function Initialize-Ethernet {
 
-    $Adapter = Get-NetAdapter `
-        -Name $InterfaceEthernet `
-        -ErrorAction SilentlyContinue
+    $Adapter = Get-EthernetAdapter
 
     if (-not $Adapter) {
-        return $false
+        return $null
     }
 
-    $InterfaceIndex = $Adapter.ifIndex
+    try {
+        $IPProperties = $Adapter.GetIPProperties()
 
-    $IPAddress = Get-NetIPAddress `
-        -InterfaceIndex $InterfaceIndex `
-        -AddressFamily IPv4 `
-        -ErrorAction SilentlyContinue |
-        Where-Object {
-            $_.IPAddress -notlike "169.254.*" -and
-            $_.IPAddress -ne "127.0.0.1"
-        } |
-        Select-Object -First 1
+        $IPv4Properties = $IPProperties.GetIPv4Properties()
 
-    if (-not $IPAddress) {
-        return $false
+        if (-not $IPv4Properties) {
+            return $null
+        }
+
+        $IPv4Address = $IPProperties.UnicastAddresses |
+            Where-Object {
+                $_.Address.AddressFamily -eq
+                    [System.Net.Sockets.AddressFamily]::InterNetwork -and
+                $_.Address.IPAddressToString -notlike "169.254.*" -and
+                $_.Address.IPAddressToString -ne "127.0.0.1"
+            } |
+            Select-Object -First 1
+
+        if (-not $IPv4Address) {
+            return $null
+        }
+
+        return [PSCustomObject]@{
+            Name           = $Adapter.Name
+            Description    = $Adapter.Description
+            Status         = $Adapter.OperationalStatus
+            InterfaceIndex = $IPv4Properties.Index
+            IPv4           = $IPv4Address.Address.IPAddressToString
+            PrefixLength   = $IPv4Address.PrefixLength
+            MacAddress     = $Adapter.GetPhysicalAddress().ToString()
+        }
     }
-
-    $script:EthernetIndex = $InterfaceIndex
-    $script:EthernetIP = $IPAddress.IPAddress
-
-    return $true
+    catch {
+        return $null
+    }
 }
 
 # -------------------- INTERNET CHECK -------------------------
