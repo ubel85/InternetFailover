@@ -383,6 +383,9 @@ try {
         Start-Sleep -Seconds $AdapterRetryInterval
     }
 
+    $script:EthernetIP = $Ethernet.IPv4
+    $script:EthernetIndex = $Ethernet.InterfaceIndex
+
     Write-Log "Ethernet initialized. IP: $script:EthernetIP | Index: $script:EthernetIndex" "SUCCESS"
 
     Show-Metrics
@@ -435,11 +438,9 @@ try {
             Start-Sleep -Seconds $BackupCheckInterval
         }
 
-        # Check whether adapter exists
+        # Check whether adapter exists through .NET
 
-        $Adapter = Get-NetAdapter `
-            -Name $InterfaceEthernet `
-            -ErrorAction SilentlyContinue
+        $Adapter = Get-EthernetAdapter
 
         if (-not $Adapter) {
 
@@ -478,9 +479,14 @@ try {
 
         if ($AdapterWasUnavailable) {
 
-            if (-not (Initialize-Ethernet)) {
+            $Ethernet = Initialize-Ethernet
+
+            if (-not $Ethernet) {
                 continue
             }
+
+            $script:EthernetIP = $Ethernet.IPv4
+            $script:EthernetIndex = $Ethernet.InterfaceIndex
 
             Write-Log "Ethernet adapter restored. IP: $script:EthernetIP | Index: $script:EthernetIndex" "SUCCESS"
 
