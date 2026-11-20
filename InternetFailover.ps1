@@ -1,57 +1,40 @@
-$Provider = "Ethernet"
-$USB = "Ethernet 2"
 
-function Test-InternetViaInterface($Alias) {
-    try {
-        $IP = Get-NetIPAddress -InterfaceAlias $Alias -AddressFamily IPv4 |
-            Where-Object {
-                $_.IPAddress -notlike "169.254.*" -and
-                $_.IPAddress -ne "127.0.0.1"
-            } |
-            Select-Object -First 1 -ExpandProperty IPAddress
+# Configuration
+$InterfaceEthernet = "Ethernet" # Exact name of the wired network interface
+$TestHost = "1.1.1.1"           # External host for connectivity checks
 
-        if (-not $IP) { return $false }
-
-        $client = New-Object System.Net.Sockets.TcpClient
-        $localIP = [System.Net.IPAddress]::Parse($IP)
-        $client.Client.Bind(
-            [System.Net.IPEndPoint]::new($localIP, 0)
-        )
-
-        $async = $client.BeginConnect("1.1.1.1", 443, $null, $null)
-        $success = $async.AsyncWaitHandle.WaitOne(5000, $false)
-
-        if ($success -and $client.Connected) {
-            $client.EndConnect($async)
-            $client.Close()
-            return $true
-        }
-
-        $client.Close()
-        return $false
-    }
-    catch {
-        return $false
-    }
-}
+Write-Host "Network monitoring started..." -ForegroundColor Cyan
 
 while ($true) {
-    $ProviderOK = Test-InternetViaInterface $Provider
-    $USBOK = Test-InternetViaInterface $USB
+    # Get the Ethernet IP address to test connectivity through this interface
+    $ethIp = (Get-NetIPAddress -InterfaceAlias $InterfaceEthernet -AddressFamily IPv4 -ErrorAction SilentlyContinue).IPAddress
 
-    if ($ProviderOK) {
-        Set-NetIPInterface -InterfaceAlias $Provider -AddressFamily IPv4 -InterfaceMetric 10
-        Set-NetIPInterface -InterfaceAlias $USB -AddressFamily IPv4 -InterfaceMetric 50
-        Write-Host "Provider: PRIMARY"
-    }
-    elseif ($USBOK) {
-        Set-NetIPInterface -InterfaceAlias $Provider -AddressFamily IPv4 -InterfaceMetric 50
-        Set-NetIPInterface -InterfaceAlias $USB -AddressFamily IPv4 -InterfaceMetric 10
-        Write-Host "USB: BACKUP"
-    }
-    else {
-        Write-Host "Both connections unavailable"
+    $ping = $false
+    if ($ethIp) {
+        # Ping using the Ethernet source IP, even when the phone connection is active
+        ping.exe -S $ethIp $TestHost -n 1 -w 1000 | Out-Null
+        if ($LASTEXITCODE -eq 0) { $ping = $true }
     }
 
-    Start-Sleep -Seconds 300
+    # Get the current Ethernet interface metric
+    $currentMetric = (Get-NetIPInterface -InterfaceAlias $InterfaceEthernet -AddressFamily IPv4).InterfaceMetric
+
+    if (-not $ping) {
+        # If Ethernet connectivity is lost and the metric is still 10
+        if ($currentMetric -eq 10) {
+            Set-NetIPInterface -InterfaceAlias $InterfaceEthernet -InterfaceMetric 30
+            $time = Get-Date -Format "HH:mm:ss"
+            Write-Host "[$time] Ethernet connection lost. Switching to backup..." -ForegroundColor Yellow
+        }
+    } else {
+        # If Ethernet connectivity is restored and its metric was changed
+        if ($currentMetric -ne 10) {
+            Set-NetIPInterface -InterfaceAlias $InterfaceEthernet -InterfaceMetric 10
+            $time = Get-Date -Format "HH:mm:ss"
+            Write-Host "[$time] Ethernet connection restored. Switching to primary..." -ForegroundColor Green
+        }
+    }
+
+    # Wait 10 seconds before the next check
+    Start-Sleep -Seconds 10
 }
