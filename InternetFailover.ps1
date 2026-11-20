@@ -121,9 +121,9 @@ function Initialize-Ethernet {
     }
 }
 
-# ---------------- INTERNET TEST ----------------
+# ---------------- PRIMARY INTERNET TEST ----------------
 
-function Test-EthernetInternet {
+function Test-PrimaryInternet {
 
     if (-not $script:EthernetIP) {
         return $false
@@ -131,16 +131,25 @@ function Test-EthernetInternet {
 
     foreach ($HostAddress in $TestHosts) {
 
-        & "$env:SystemRoot\System32\ping.exe" `
-            -4 `
+        Write-Log "Testing $HostAddress via $script:EthernetIP"
+
+        $PingResult = & ping.exe -4 `
             -S $script:EthernetIP `
             -n 1 `
             -w $PingTimeout `
-            $HostAddress *> $null
+            $HostAddress 2>&1
 
-        if ($LASTEXITCODE -eq 0) {
+        $Response = $PingResult -join "`n"
+
+        # Only a real Echo Reply containing TTL counts as success.
+        if ($Response -match '(?i)\bTTL\s*=\s*\d+') {
+
+            Write-Log "Successful reply from $HostAddress." "SUCCESS"
+
             return $true
         }
+
+        Write-Log "No valid reply from $HostAddress." "WARNING"
     }
 
     return $false
@@ -255,7 +264,7 @@ try {
 
             if ($AdapterAvailable) {
 
-                $InternetAvailable = Test-EthernetInternet
+                $InternetAvailable = Test-PrimaryInternet
             }
 
             # ---------------- PRIMARY MODE ----------------
