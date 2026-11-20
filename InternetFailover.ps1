@@ -1,6 +1,6 @@
 
 # ============================================================
-# InternetFailover v1.3.3
+# InternetFailover v1.3.4
 # Primary: Ethernet
 # Backup: USB Tethering
 # ============================================================
@@ -108,7 +108,10 @@ function Initialize-Ethernet {
         -Name $InterfaceEthernet `
         -ErrorAction SilentlyContinue
 
-    if (-not $Adapter -or $Adapter.Status -ne "Up") {
+    # Adapter status is intentionally not checked.
+    # An adapter may have an IP address even when Status is Disconnected.
+
+    if (-not $Adapter) {
         return $false
     }
 
@@ -246,7 +249,7 @@ try {
 
     $LogInitialized = $true
 
-    Write-Log "InternetFailover v1.3.3 started." "SUCCESS"
+    Write-Log "InternetFailover v1.3.4 started." "SUCCESS"
 
 
     # Initialize Ethernet and cache its parameters
@@ -256,7 +259,7 @@ try {
     while (-not (Initialize-Ethernet)) {
 
         if ($WaitingForEthernet) {
-            Write-Log "Waiting for Ethernet adapter..." "WARNING"
+            Write-Log "Waiting for Ethernet adapter and IPv4 address..." "WARNING"
             $WaitingForEthernet = $false
         }
 
@@ -316,13 +319,14 @@ try {
         }
 
 
-        # Check adapter state without refreshing cached IP
+        # Check whether adapter exists.
+        # Do not use Status to determine availability.
 
         $Adapter = Get-NetAdapter `
             -Name $InterfaceEthernet `
             -ErrorAction SilentlyContinue
 
-        if (-not $Adapter -or $Adapter.Status -ne "Up") {
+        if (-not $Adapter) {
 
             if (-not $AdapterWasUnavailable) {
 
