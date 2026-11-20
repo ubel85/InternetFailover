@@ -48,6 +48,27 @@ function Write-Log {
 }
 
 
+# ================= GET ETHERNET IPv4 ==============
+
+function Get-EthernetIPv4 {
+    param(
+        [int]$InterfaceIndex
+    )
+
+    $Address = Get-NetIPAddress `
+        -InterfaceIndex $InterfaceIndex `
+        -AddressFamily IPv4 `
+        -AddressState Preferred `
+        -ErrorAction SilentlyContinue |
+        Where-Object {
+            $_.IPAddress -notmatch '^(169\.254\.|127\.|0\.0\.0\.0$)'
+        } |
+        Select-Object -First 1 -ExpandProperty IPAddress
+
+    return $Address
+}
+
+
 # ================= INITIALIZATION ================
 
 Write-Log "=========================================="
@@ -86,15 +107,7 @@ while ($true) {
 
     # Get the current valid Ethernet IPv4 address
 
-    $ethIp = Get-NetIPAddress `
-        -InterfaceIndex $interfaceIndex `
-        -AddressFamily IPv4 `
-        -AddressState Preferred `
-        -ErrorAction SilentlyContinue |
-        Where-Object {
-            $_.IPAddress -notmatch '^(169\.254\.|127\.|0\.0\.0\.0$)'
-        } |
-        Select-Object -First 1 -ExpandProperty IPAddress
+    $ethIp = Get-EthernetIPv4 -InterfaceIndex $interfaceIndex
 
 
     # Check connectivity specifically through Ethernet
