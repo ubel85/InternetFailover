@@ -1,34 +1,49 @@
 
 # Configuration
-$InterfaceEthernet = "Ethernet" # Exact name of the wired network interface
-$TestHost = "1.1.1.1"           # External host for connectivity checks
+$InterfaceEthernet = "Ethernet"
+$TestHosts = @("1.1.1.1", "8.8.8.8") # Multiple independent connectivity targets
+$FailThreshold = 3                   # Consecutive failures before switching
+$SuccessThreshold = 2                # Consecutive successes before restoring Ethernet
+
+$failCount = 0
+$successCount = 0
 
 Write-Host "Network monitoring started..." -ForegroundColor Cyan
 
 while ($true) {
-    # Get the Ethernet IP address to test connectivity through this interface
+    # Get the Ethernet IP address
     $ethIp = (Get-NetIPAddress -InterfaceAlias $InterfaceEthernet -AddressFamily IPv4 -ErrorAction SilentlyContinue).IPAddress
 
-    $ping = $false
+    $pingSuccess = $false
     if ($ethIp) {
-        # Ping using the Ethernet source IP, even when the phone connection is active
-        ping.exe -S $ethIp $TestHost -n 1 -w 1000 | Out-Null
-        if ($LASTEXITCODE -eq 0) { $ping = $true }
+        # Check each target; one successful response is sufficient
+        foreach ($hostIp in $TestHosts) {
+            ping.exe -S $ethIp $hostIp -n 1 -w 1000 | Out-Null
+            if ($LASTEXITCODE -eq 0) {
+                $pingSuccess = $true
+                break
+            }
+        }
     }
 
-    # Get the current Ethernet interface metric
     $currentMetric = (Get-NetIPInterface -InterfaceAlias $InterfaceEthernet -AddressFamily IPv4).InterfaceMetric
 
-    if (-not $ping) {
-        # If Ethernet connectivity is lost and the metric is still 10
-        if ($currentMetric -eq 10) {
+    if (-not $pingSuccess) {
+        $successCount = 0
+        $failCount++
+
+        # Switch to backup only after consecutive failures
+        if ($failCount -ge $FailThreshold -and $currentMetric -eq 10) {
             Set-NetIPInterface -InterfaceAlias $InterfaceEthernet -InterfaceMetric 30
             $time = Get-Date -Format "HH:mm:ss"
             Write-Host "[$time] Ethernet connection lost. Switching to backup..." -ForegroundColor Yellow
         }
     } else {
-        # If Ethernet connectivity is restored and its metric was changed
-        if ($currentMetric -ne 10) {
+        $failCount = 0
+        $successCount++
+
+        # Restore Ethernet only after consecutive successes
+        if ($successCount -ge $SuccessThreshold -and $currentMetric -ne 10) {
             Set-NetIPInterface -InterfaceAlias $InterfaceEthernet -InterfaceMetric 10
             $time = Get-Date -Format "HH:mm:ss"
             Write-Host "[$time] Ethernet connection restored. Switching to primary..." -ForegroundColor Green
