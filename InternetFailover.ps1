@@ -372,15 +372,21 @@ try {
     # Initialize Ethernet and cache its parameters
 
     $WaitingForEthernet = $true
+    $Ethernet = $null
 
-    while (-not (Initialize-Ethernet)) {
+    while (-not $Ethernet) {
 
-        if ($WaitingForEthernet) {
-            Write-Log "Waiting for Ethernet adapter and IPv4 address..." "WARNING"
-            $WaitingForEthernet = $false
+        $Ethernet = Initialize-Ethernet
+
+        if (-not $Ethernet) {
+
+            if ($WaitingForEthernet) {
+                Write-Log "Waiting for Ethernet adapter and IPv4 address..." "WARNING"
+                $WaitingForEthernet = $false
+            }
+
+            Start-Sleep -Seconds $AdapterRetryInterval
         }
-
-        Start-Sleep -Seconds $AdapterRetryInterval
     }
 
     $script:EthernetIP = $Ethernet.IPv4
