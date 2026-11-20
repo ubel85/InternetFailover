@@ -1,11 +1,11 @@
 
 # ==========================================================
 # InternetFailover.ps1
-# Version: 1.1.0
-# Description: Automatic internet failover
+# Version: 1.2.0
+# Description: Automatic Internet Failover
 # ==========================================================
 
-$Version = "1.1.0"
+$Version = "1.2.0"
 
 # ---------------- CONFIGURATION ----------------
 
@@ -22,7 +22,9 @@ $BackupMetric  = 30
 $FailThreshold    = 3
 $SuccessThreshold = 2
 
-$CheckInterval = 10
+$CheckIntervalPrimary = 10
+$CheckIntervalBackup  = 60
+
 $AdapterWaitInterval = 5
 
 $LogFile = Join-Path $PSScriptRoot "InternetFailover.log"
@@ -42,7 +44,7 @@ function Write-Log {
     Add-Content -Path $LogFile -Value $LogMessage -Encoding UTF8
 }
 
-# ---------------- GET ETHERNET IP ----------------
+# ---------------- GET ETHERNET IPv4 ----------------
 
 function Get-EthernetIPv4 {
     param(
@@ -125,12 +127,16 @@ while (-not $AdapterReady) {
     if (-not $AdapterReady) {
 
         if (-not $WaitMessageWritten) {
+
             Write-Log "Waiting for Ethernet adapter and IPv4 address..."
+
             $WaitMessageWritten = $true
             $LastWaitLog = Get-Date
         }
         elseif (((Get-Date) - $LastWaitLog).TotalSeconds -ge 60) {
+
             Write-Log "Still waiting for Ethernet adapter..."
+
             $LastWaitLog = Get-Date
         }
 
@@ -163,7 +169,6 @@ try {
         $UsingBackup = $true
 
         Write-Log "Starting in BACKUP mode. Metric: $CurrentMetric"
-
     }
     else {
 
@@ -275,5 +280,14 @@ while ($true) {
         $SuccessCount = 0
     }
 
-    Start-Sleep -Seconds $CheckInterval
+    # ---------- DYNAMIC CHECK INTERVAL ----------
+
+    if ($UsingBackup) {
+
+        Start-Sleep -Seconds $CheckIntervalBackup
+    }
+    else {
+
+        Start-Sleep -Seconds $CheckIntervalPrimary
+    }
 }
