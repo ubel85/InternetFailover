@@ -69,6 +69,31 @@ function Get-EthernetIPv4 {
 }
 
 
+# ================= INTERNET TEST =================
+
+function Test-EthernetInternet {
+    param(
+        [string]$SourceAddress
+    )
+
+    foreach ($HostIP in $TestHosts) {
+
+        & "$env:SystemRoot\System32\ping.exe" `
+            -4 `
+            -S $SourceAddress `
+            -n 1 `
+            -w 1000 `
+            $HostIP *> $null
+
+        if ($LASTEXITCODE -eq 0) {
+            return $true
+        }
+    }
+
+    return $false
+}
+
+
 # ================= INITIALIZATION ================
 
 Write-Log "=========================================="
@@ -115,16 +140,7 @@ while ($true) {
     $internetAvailable = $false
 
     if ($ethIp) {
-
-        foreach ($hostIp in $TestHosts) {
-
-            ping.exe -S $ethIp $hostIp -n 1 -w 1000 | Out-Null
-
-            if ($LASTEXITCODE -eq 0) {
-                $internetAvailable = $true
-                break
-            }
-        }
+        $internetAvailable = Test-EthernetInternet -SourceAddress $ethIp
     }
 
 
