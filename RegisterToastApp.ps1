@@ -237,13 +237,18 @@ if ($RegistrationPerformed) {
 
     $ToastScript = Join-Path $PSScriptRoot "ToastNotifications.ps1"
 
-    . $ToastScript
+    try {
+        . $ToastScript
 
-    Show-Toast `
-        -Type Yellow `
-        -Title "InternetFailover" `
-        -Message1 "Status: Application Registered" `
-        -Message2 "Toast notifications are now enabled"
+        Show-Toast `
+            -Type Yellow `
+            -Title "InternetFailover" `
+            -Message1 "Status: Application Registered" `
+            -Message2 "Toast notifications are now enabled"
+    }
+    catch {
+        Write-Warning "Registration toast failed: $($_.Exception.Message)"
+    }
 }
 else {
     Write-Host "Toast application is already registered."

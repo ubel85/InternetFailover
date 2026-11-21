@@ -30,6 +30,15 @@ $IconYellowBase64 = @"
 
 "@
 
+# -------------------- STATE ---------------------------------
+
+$script:ToastAvailable = $false
+$script:Notifier = $null
+
+$script:IconGreenUri = $null
+$script:IconRedUri = $null
+$script:IconYellowUri = $null
+
 # -------------------- ICON FUNCTION -------------------------
 
 function Save-ToastIcon {
@@ -69,30 +78,48 @@ function Save-ToastIcon {
     return ([System.Uri]::new($Path)).AbsoluteUri
 }
 
-# -------------------- ICON INITIALIZATION -------------------
+# -------------------- INITIALIZATION ------------------------
 
-$IconGreenUri = Save-ToastIcon `
-    -Base64 $IconGreenBase64 `
-    -FileName "InternetFailover-Green.png"
+function Initialize-ToastNotifications {
 
-$IconRedUri = Save-ToastIcon `
-    -Base64 $IconRedBase64 `
-    -FileName "InternetFailover-Red.png"
+    $script:ToastAvailable = $false
+    $script:Notifier = $null
 
-$IconYellowUri = Save-ToastIcon `
-    -Base64 $IconYellowBase64 `
-    -FileName "InternetFailover-Yellow.png"
+    try {
+        $script:IconGreenUri = Save-ToastIcon `
+            -Base64 $IconGreenBase64 `
+            -FileName "InternetFailover-Green.png"
 
-# -------------------- WINDOWS TOAST API ---------------------
+        $script:IconRedUri = Save-ToastIcon `
+            -Base64 $IconRedBase64 `
+            -FileName "InternetFailover-Red.png"
 
-[Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
-[Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
-[Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+        $script:IconYellowUri = Save-ToastIcon `
+            -Base64 $IconYellowBase64 `
+            -FileName "InternetFailover-Yellow.png"
 
-$Notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($AppID)
+        [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+        [Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+        [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
 
-if ($Notifier.Setting -ne "Enabled") {
-    throw "Windows PowerShell toast notifications are disabled."
+        $script:Notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($AppID)
+
+        if ($null -eq $script:Notifier) {
+            throw "Failed to create toast notifier."
+        }
+
+        if ($script:Notifier.Setting -ne "Enabled") {
+            throw "InternetFailover toast notifications are disabled."
+        }
+
+        $script:ToastAvailable = $true
+    }
+    catch {
+        $script:ToastAvailable = $false
+        $script:Notifier = $null
+
+        Write-Warning "Toast initialization failed: $($_.Exception.Message)"
+    }
 }
 
 # -------------------- TOAST FUNCTION ------------------------
@@ -110,45 +137,50 @@ function Show-Toast {
         [string]$Message2
     )
 
-    switch ($Type) {
-        "Green" {
-            $IconUri = $IconGreenUri
-
-            if (-not $Message1) {
-                $Message1 = $ToastGreenMessage1
-            }
-
-            if (-not $Message2) {
-                $Message2 = $ToastGreenMessage2
-            }
-        }
-
-        "Red" {
-            $IconUri = $IconRedUri
-
-            if (-not $Message1) {
-                $Message1 = $ToastRedMessage1
-            }
-
-            if (-not $Message2) {
-                $Message2 = $ToastRedMessage2
-            }
-        }
-
-        "Yellow" {
-            $IconUri = $IconYellowUri
-
-            if (-not $Message1) {
-                $Message1 = "Information notification"
-            }
-        }
+    if (-not $script:ToastAvailable -or $null -eq $script:Notifier) {
+        return
     }
 
-    $SafeTitle = [System.Security.SecurityElement]::Escape($Title)
-    $SafeMessage1 = [System.Security.SecurityElement]::Escape($Message1)
-    $SafeMessage2 = [System.Security.SecurityElement]::Escape($Message2)
+    try {
+        switch ($Type) {
+            "Green" {
+                $IconUri = $script:IconGreenUri
 
-    $Xml = @"
+                if (-not $Message1) {
+                    $Message1 = $ToastGreenMessage1
+                }
+
+                if (-not $Message2) {
+                    $Message2 = $ToastGreenMessage2
+                }
+            }
+
+            "Red" {
+                $IconUri = $script:IconRedUri
+
+                if (-not $Message1) {
+                    $Message1 = $ToastRedMessage1
+                }
+
+                if (-not $Message2) {
+                    $Message2 = $ToastRedMessage2
+                }
+            }
+
+            "Yellow" {
+                $IconUri = $script:IconYellowUri
+
+                if (-not $Message1) {
+                    $Message1 = "Information notification"
+                }
+            }
+        }
+
+        $SafeTitle = [System.Security.SecurityElement]::Escape($Title)
+        $SafeMessage1 = [System.Security.SecurityElement]::Escape($Message1)
+        $SafeMessage2 = [System.Security.SecurityElement]::Escape($Message2)
+
+        $Xml = @"
 <toast duration="long">
     <visual>
         <binding template="ToastGeneric">
@@ -161,13 +193,21 @@ function Show-Toast {
 </toast>
 "@
 
-    $ToastXml = New-Object Windows.Data.Xml.Dom.XmlDocument
-    $ToastXml.LoadXml($Xml)
+        $ToastXml = New-Object Windows.Data.Xml.Dom.XmlDocument
+        $ToastXml.LoadXml($Xml)
 
-    $Toast = [Windows.UI.Notifications.ToastNotification]::new($ToastXml)
+        $Toast = [Windows.UI.Notifications.ToastNotification]::new($ToastXml)
 
-    $Notifier.Show($Toast)
+        $script:Notifier.Show($Toast)
+    }
+    catch {
+        Write-Warning "Toast notification failed: $($_.Exception.Message)"
+    }
 }
+
+# -------------------- STARTUP -------------------------------
+
+Initialize-ToastNotifications
 
 # -------------------- TEST EXAMPLES -------------------------
 
