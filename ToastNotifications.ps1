@@ -71,9 +71,39 @@ function Save-ToastIcon {
         throw "File $FileName does not have a valid PNG signature."
     }
 
-    $Path = Join-Path $env:TEMP $FileName
+    $IconDirectory = Join-Path $env:LOCALAPPDATA "InternetFailover"
 
-    [IO.File]::WriteAllBytes($Path, $Bytes)
+    if (-not (Test-Path -LiteralPath $IconDirectory)) {
+        New-Item -ItemType Directory `
+            -Path $IconDirectory `
+            -Force `
+            -ErrorAction Stop | Out-Null
+    }
+
+    $Path = Join-Path $IconDirectory $FileName
+
+    $WriteRequired = $true
+
+    if (Test-Path -LiteralPath $Path -PathType Leaf) {
+
+        $ExistingBytes = [IO.File]::ReadAllBytes($Path)
+
+        if ($ExistingBytes.Length -eq $Bytes.Length) {
+
+            $WriteRequired = $false
+
+            for ($i = 0; $i -lt $Bytes.Length; $i++) {
+                if ($ExistingBytes[$i] -ne $Bytes[$i]) {
+                    $WriteRequired = $true
+                    break
+                }
+            }
+        }
+    }
+
+    if ($WriteRequired) {
+        [IO.File]::WriteAllBytes($Path, $Bytes)
+    }
 
     return ([System.Uri]::new($Path)).AbsoluteUri
 }
