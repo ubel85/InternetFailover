@@ -1,8 +1,12 @@
 # ============================================================
-# InternetFailover v1.4.1
+# InternetFailover
 # Primary: Ethernet
 # Backup: USB Tethering
 # ============================================================
+
+# -------------------- SCRIPT INFORMATION --------------------
+
+$ScriptVersion = "1.4.2"
 
 # -------------------- CONFIGURATION -------------------------
 
@@ -366,7 +370,7 @@ try {
 
     $script:StartTime = Get-Date
 
-    Write-Log "InternetFailover v1.4.1 started." "SUCCESS"
+    Write-Log "InternetFailover v$ScriptVersion started." "SUCCESS"
 
     # -------------------- TOAST MODULE ------------------------
 
