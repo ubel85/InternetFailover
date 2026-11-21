@@ -1,5 +1,5 @@
 # ============================================================
-# InternetFailover v1.4.0
+# InternetFailover v1.4.1
 # Primary: Ethernet
 # Backup: USB Tethering
 # ============================================================
@@ -9,7 +9,7 @@
 $InterfaceEthernet = "Ethernet"
 
 $PrimaryMetric = 10
-$BackupMetric = 50
+$BackupMetric = 9999
 
 $TestHosts = @(
     "1.1.1.1",
@@ -366,7 +366,7 @@ try {
 
     $script:StartTime = Get-Date
 
-    Write-Log "InternetFailover v1.4.0 started." "SUCCESS"
+    Write-Log "InternetFailover v1.4.1 started." "SUCCESS"
 
     # -------------------- TOAST MODULE ------------------------
 
@@ -727,7 +727,7 @@ try {
         @{ Name = "Yellow"; Data = $IconYellowBase64 }
     )) {
         if ([string]::IsNullOrWhiteSpace($Icon.Data)) {
-            throw "Base64 is missing for the $($Icon.Name) icon. Populate the corresponding variable."
+            throw "Base64 is not specified for the $($Icon.Name) icon. Fill in the corresponding variable."
         }
     }
 
@@ -902,38 +902,114 @@ if ($RegistrationPerformed -and $script:ToastAvailable) {
 
     Show-Metrics
 
-    # Determine initial mode
+    # Determine initial mode by checking actual Ethernet connectivity
 
     $CurrentMetric = (
         Get-NetIPInterface `
             -InterfaceIndex $script:EthernetIndex `
-            -AddressFamily IPv4
+            -AddressFamily IPv4 `
+            -ErrorAction Stop
     ).InterfaceMetric
 
-    if ($CurrentMetric -ge $BackupMetric) {
-
-        $Mode = "BACKUP"
-
-        Write-Log "Initial mode: BACKUP. Ethernet metric: $CurrentMetric" "WARNING"
-    }
-    else {
-
-        $Mode = "PRIMARY"
-
-        Write-Log "Initial mode: PRIMARY. Ethernet metric: $CurrentMetric" "SUCCESS"
-    }
-
-    # Initialize counters and state
+    Write-Log "Current Ethernet metric: $CurrentMetric"
 
     $FailureCount = 0
     $SuccessCount = 0
+    $Mode = $null
 
+    while (-not $Mode) {
+
+        # Refresh adapter parameters if available
+        $Ethernet = Initialize-Ethernet
+
+        if ($Ethernet) {
+            $script:EthernetIP = $Ethernet.IPv4
+            $script:EthernetIndex = $Ethernet.InterfaceIndex
+            $PrimaryAvailable = Test-PrimaryInternet
+        }
+        else {
+            $PrimaryAvailable = $false
+        }
+
+        if ($PrimaryAvailable) {
+            $SuccessCount++
+            $FailureCount = 0
+
+            if ($SuccessCount -ge $SuccessThreshold) {
+                $Mode = "PRIMARY"
+                $RequiredMetric = $PrimaryMetric
+            }
+        }
+        else {
+            $FailureCount++
+            $SuccessCount = 0
+
+            if ($FailureCount -ge $FailureThreshold) {
+                $Mode = "BACKUP"
+                $RequiredMetric = $BackupMetric
+            }
+        }
+
+        if (-not $Mode) {
+            Start-Sleep -Seconds $PrimaryCheckInterval
+        }
+    }
+
+    # Apply the required metric only when it differs
+    while ($true) {
+
+        $Ethernet = Initialize-Ethernet
+
+        if (-not $Ethernet) {
+            Write-Log "Waiting for Ethernet adapter to apply initial metric..." "WARNING"
+            Start-Sleep -Seconds $AdapterRetryInterval
+            continue
+        }
+
+        $script:EthernetIP = $Ethernet.IPv4
+        $script:EthernetIndex = $Ethernet.InterfaceIndex
+
+        try {
+            $CurrentMetric = (
+                Get-NetIPInterface `
+                    -InterfaceIndex $script:EthernetIndex `
+                    -AddressFamily IPv4 `
+                    -ErrorAction Stop
+            ).InterfaceMetric
+        }
+        catch {
+            $script:ErrorCount++
+            Write-Log "Failed to read Ethernet metric: $_" "ERROR"
+            Start-Sleep -Seconds $AdapterRetryInterval
+            continue
+        }
+
+        if ($CurrentMetric -eq $RequiredMetric) {
+            break
+        }
+
+        if (Set-EthernetMetric -Metric $RequiredMetric) {
+            Write-Log "Ethernet metric changed: $CurrentMetric -> $RequiredMetric" "WARNING"
+            break
+        }
+
+        Start-Sleep -Seconds $AdapterRetryInterval
+    }
+
+    if ($Mode -eq "PRIMARY") {
+        Write-Log "Initial mode: PRIMARY. Ethernet metric: $RequiredMetric" "SUCCESS"
+    }
+    else {
+        Write-Log "Initial mode: BACKUP. Ethernet metric: $RequiredMetric" "WARNING"
+    }
+
+    # Initialize counters and state
+    $FailureCount = 0
+    $SuccessCount = 0
     $AdapterWasUnavailable = $false
-
-    $BackupMetricPending = ($Mode -eq "BACKUP")
+    $BackupMetricPending = $false
 
     # Initialize mode statistics
-
     $script:CurrentMode = $Mode
     $script:ModeStartTime = Get-Date
 
