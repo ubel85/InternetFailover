@@ -1,0 +1,12 @@
+# Logs
+*.log
+
+# Temporary and backup files
+*.tmp
+*.temp
+*.bak
+*~
+
+# Windows system files
+Thumbs.db
+Desktop.ini
