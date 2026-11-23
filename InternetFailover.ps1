@@ -6,7 +6,7 @@
 
 # -------------------- SCRIPT INFORMATION --------------------
 
-$ScriptVersion = "1.4.3"
+$ScriptVersion = "1.4.4"
 
 # -------------------- CONFIGURATION -------------------------
 
@@ -32,11 +32,16 @@ $PingTimeout = 1500
 
 $MutexName = "Global\InternetFailoverMutex"
 
-$LogDirectory = Join-Path $env:LOCALAPPDATA "InternetFailover\logs"
-$LogFile = Join-Path $LogDirectory "InternetFailover.log"
+$DataDirectory = Join-Path $env:LOCALAPPDATA "InternetFailover\logs"
+$LogFile = Join-Path $DataDirectory "InternetFailover.log"
+$PreviousLogFile = Join-Path $DataDirectory "InternetFailover.prev.log"
+$StatisticsFile = Join-Path $DataDirectory "InternetFailover.stats.txt"
+$PreviousStatisticsFile = Join-Path $DataDirectory "InternetFailover.prev.stats.txt"
 
-if (-not (Test-Path $LogDirectory)) {
-    New-Item -ItemType Directory -Path $LogDirectory -Force | Out-Null
+$StatisticsSaveInterval = 3600  # Seconds; 0 = disable periodic saving
+
+if (-not (Test-Path $DataDirectory)) {
+    New-Item -ItemType Directory -Path $DataDirectory -Force | Out-Null
 }
 
 # -------------------- ICON BASE64 ---------------------------
@@ -73,13 +78,15 @@ $script:PrimarySwitchCount = 0
 
 $script:ErrorCount = 0
 $script:PingRequestCount = 0
+$script:LastStatisticsSave = $null
 
 # -------------------- LOGGING --------------------------------
 
 function Write-Log {
     param(
         [string]$Message,
-        [string]$Level = "INFO"
+        [string]$Level = "INFO",
+        [switch]$SaveStats
     )
 
     $Time = Get-Date -Format "yyyy-MM-dd HH:mm:ss"
@@ -110,20 +117,27 @@ function Write-Log {
             -Value $LogMessage `
             -Encoding UTF8 `
             -ErrorAction Stop
+
+        if ($SaveStats -and $script:StartTime) {
+            Save-Statistics
+        }
     }
     catch {
         Write-Host "Cannot write to log file: $_" -ForegroundColor Red
     }
 }
 
-function Initialize-Log {
+function Initialize-Storage {
     try {
-        Set-Content `
-            -LiteralPath $LogFile `
-            -Value "" `
-            -Encoding UTF8 `
-            -ErrorAction Stop
+        # Rotate only after the mutex has been acquired.
+        if (Test-Path -LiteralPath $LogFile) {
+            Move-Item -LiteralPath $LogFile -Destination $PreviousLogFile -Force -ErrorAction Stop
+        }
+        if (Test-Path -LiteralPath $StatisticsFile) {
+            Move-Item -LiteralPath $StatisticsFile -Destination $PreviousStatisticsFile -Force -ErrorAction Stop
+        }
 
+        Set-Content -LiteralPath $LogFile -Value "" -Encoding UTF8 -ErrorAction Stop
         return $true
     }
     catch {
@@ -147,21 +161,30 @@ function Format-Duration {
     $Duration.Seconds
 }
 
-function Update-ModeStatistics {
+function Update-StatisticsTime {
+    param(
+        [datetime]$Now = (Get-Date)
+    )
+
+    if (-not $script:ModeStartTime) { return }
+    $Elapsed = $Now - $script:ModeStartTime
+
+    if ($script:CurrentMode -eq "PRIMARY") {
+        $script:PrimaryTime += $Elapsed
+    }
+    elseif ($script:CurrentMode -eq "BACKUP") {
+        $script:BackupTime += $Elapsed
+    }
+
+    $script:ModeStartTime = $Now
+}
+
+function Set-StatisticsMode {
     param(
         [string]$NewMode
     )
 
-    $Now = Get-Date
-
-    if ($script:CurrentMode -eq "PRIMARY") {
-
-        $script:PrimaryTime += ($Now - $script:ModeStartTime)
-    }
-    elseif ($script:CurrentMode -eq "BACKUP") {
-
-        $script:BackupTime += ($Now - $script:ModeStartTime)
-    }
+    Update-StatisticsTime
 
     if ($NewMode -eq "BACKUP") {
         $script:BackupSwitchCount++
@@ -171,47 +194,53 @@ function Update-ModeStatistics {
     }
 
     $script:CurrentMode = $NewMode
-    $script:ModeStartTime = $Now
 }
 
-function Write-FinalStatistics {
+function Save-Statistics {
+    if (-not $script:StartTime) { return }
 
-    $EndTime = Get-Date
+    $Now = Get-Date
+    Update-StatisticsTime -Now $Now
 
-    $TotalRuntime = $EndTime - $script:StartTime
+    $TotalModeSeconds = ($script:PrimaryTime + $script:BackupTime).TotalSeconds
 
-    # Include time spent in the final mode
+    $PrimaryPercent = 0
+    $BackupPercent = 0
 
-    if ($script:CurrentMode -eq "PRIMARY") {
-
-        $script:PrimaryTime += ($EndTime - $script:ModeStartTime)
-    }
-    elseif ($script:CurrentMode -eq "BACKUP") {
-
-        $script:BackupTime += ($EndTime - $script:ModeStartTime)
-    }
-
-    Write-Log "========== FINAL STATISTICS =========="
-
-    Write-Log "Total runtime: $(Format-Duration $TotalRuntime)"
-
-    Write-Log "BACKUP switches: $script:BackupSwitchCount"
-
-    Write-Log "PRIMARY returns: $script:PrimarySwitchCount"
-
-    Write-Log "Time in PRIMARY: $(Format-Duration $script:PrimaryTime)"
-
-    Write-Log "Time in BACKUP: $(Format-Duration $script:BackupTime)"
-
-    Write-Log "Errors: $script:ErrorCount"
-
-    Write-Log "Ping requests: $script:PingRequestCount"
-
-    if ($script:CurrentMode) {
-        Write-Log "Final mode: $script:CurrentMode"
+    # Ignore sub-second durations to match the displayed time precision
+    if ($TotalModeSeconds -gt 1) {
+        $PrimaryPercent = [int][math]::Round(
+            $script:PrimaryTime.TotalSeconds / $TotalModeSeconds * 100
+        )
+        $BackupPercent = 100 - $PrimaryPercent
     }
 
-    Write-Log "======================================"
+    $Switches = $script:BackupSwitchCount + $script:PrimarySwitchCount
+    $Lines = @(
+        "SessionStart=$($script:StartTime.ToString('dd.MM.yyyy HH:mm:ss'))"
+        "TotalRuntime=$(Format-Duration ($Now - $script:StartTime))"
+        "PrimaryTime=$(Format-Duration $script:PrimaryTime) ($PrimaryPercent%)"
+        "BackupTime=$(Format-Duration $script:BackupTime) ($BackupPercent%)"
+        "Switches=$Switches"
+        "Errors=$script:ErrorCount"
+        "PingRequests=$script:PingRequestCount"
+    )
+
+    try {
+        Set-Content -LiteralPath $StatisticsFile -Value $Lines -Encoding UTF8 -ErrorAction Stop
+        $script:LastStatisticsSave = $Now
+    }
+    catch {
+        Write-Host "Cannot write statistics file: $_" -ForegroundColor Red
+    }
+}
+
+function Save-StatisticsIfDue {
+    if ($StatisticsSaveInterval -le 0 -or -not $script:StartTime) { return }
+    if (-not $script:LastStatisticsSave -or
+        ((Get-Date) - $script:LastStatisticsSave).TotalSeconds -ge $StatisticsSaveInterval) {
+        Save-Statistics
+    }
 }
 
 # -------------------- ETHERNET INITIALIZATION ----------------
@@ -327,7 +356,7 @@ function Set-EthernetMetric {
     catch {
         $script:ErrorCount++
 
-        Write-Log "Failed to change Ethernet metric to $Metric. Error: $_" "ERROR"
+        Write-Log "Failed to change Ethernet metric to $Metric. Error: $_" "ERROR" -SaveStats
         return $false
     }
 }
@@ -380,7 +409,7 @@ try {
 
     # Initialize log after acquiring mutex
 
-    if (-not (Initialize-Log)) {
+    if (-not (Initialize-Storage)) {
         throw "Unable to initialize logging."
     }
 
@@ -388,7 +417,7 @@ try {
 
     $script:StartTime = Get-Date
 
-    Write-Log "InternetFailover v$ScriptVersion started." "SUCCESS"
+    Write-Log "InternetFailover v$ScriptVersion started." "SUCCESS" -SaveStats
 
     # -------------------- TOAST MODULE ------------------------
 
@@ -987,7 +1016,7 @@ namespace InternetFailoverRegistration
         }
         catch {
             $script:ErrorCount++
-            Write-Log "Failed to read Ethernet metric: $_" "ERROR"
+            Write-Log "Failed to read Ethernet metric: $_" "ERROR" -SaveStats
             Start-Sleep -Seconds $AdapterRetryInterval
             continue
         }
@@ -1004,11 +1033,15 @@ namespace InternetFailoverRegistration
         Start-Sleep -Seconds $AdapterRetryInterval
     }
 
+    # Initialize mode statistics
+    $script:CurrentMode = $Mode
+    $script:ModeStartTime = Get-Date
+
     if ($Mode -eq "PRIMARY") {
-        Write-Log "Initial mode: PRIMARY. Ethernet metric: $RequiredMetric" "SUCCESS"
+        Write-Log "Initial mode: PRIMARY. Ethernet metric: $RequiredMetric" "SUCCESS" -SaveStats
     }
     else {
-        Write-Log "Initial mode: BACKUP. Ethernet metric: $RequiredMetric" "WARNING"
+        Write-Log "Initial mode: BACKUP. Ethernet metric: $RequiredMetric" "WARNING" -SaveStats
     }
 
     # Initialize counters and state
@@ -1016,10 +1049,6 @@ namespace InternetFailoverRegistration
     $SuccessCount = 0
     $AdapterWasUnavailable = $false
     $BackupMetricPending = $false
-
-    # Initialize mode statistics
-    $script:CurrentMode = $Mode
-    $script:ModeStartTime = Get-Date
 
     # -------------------- MAIN LOOP ---------------------------
 
@@ -1033,6 +1062,8 @@ namespace InternetFailoverRegistration
         else {
             Start-Sleep -Seconds $BackupCheckInterval
         }
+
+        Save-StatisticsIfDue
 
         # Check whether adapter exists through .NET
 
@@ -1055,7 +1086,7 @@ namespace InternetFailoverRegistration
 
                     Write-Log "Primary connection lost: Ethernet adapter unavailable." "ERROR"
 
-                    Update-ModeStatistics -NewMode "BACKUP"
+                    Set-StatisticsMode -NewMode "BACKUP"
 
                     $Mode = "BACKUP"
 
@@ -1064,7 +1095,7 @@ namespace InternetFailoverRegistration
 
                     $BackupMetricPending = $true
 
-                    Write-Log "Switched to BACKUP mode. Waiting for Ethernet adapter." "WARNING"
+                    Write-Log "Switched to BACKUP mode. Waiting for Ethernet adapter." "WARNING" -SaveStats
 
                     Show-Toast -Type Red
                 }
@@ -1129,7 +1160,7 @@ namespace InternetFailoverRegistration
 
                     if (Set-EthernetMetric -Metric $BackupMetric) {
 
-                        Update-ModeStatistics -NewMode "BACKUP"
+                        Set-StatisticsMode -NewMode "BACKUP"
 
                         $Mode = "BACKUP"
 
@@ -1138,7 +1169,7 @@ namespace InternetFailoverRegistration
 
                         $BackupMetricPending = $false
 
-                        Write-Log "Switched to BACKUP mode. Ethernet metric: $BackupMetric" "SUCCESS"
+                        Write-Log "Switched to BACKUP mode. Ethernet metric: $BackupMetric" "SUCCESS" -SaveStats
 
                         Show-Toast -Type Red
                     }
@@ -1162,7 +1193,7 @@ namespace InternetFailoverRegistration
 
                     if (Set-EthernetMetric -Metric $PrimaryMetric) {
 
-                        Update-ModeStatistics -NewMode "PRIMARY"
+                        Set-StatisticsMode -NewMode "PRIMARY"
 
                         $Mode = "PRIMARY"
 
@@ -1173,7 +1204,7 @@ namespace InternetFailoverRegistration
 
                         Write-Log "Primary internet connection restored." "SUCCESS"
 
-                        Write-Log "Switched to PRIMARY mode. Ethernet metric: $PrimaryMetric" "SUCCESS"
+                        Write-Log "Switched to PRIMARY mode. Ethernet metric: $PrimaryMetric" "SUCCESS" -SaveStats
 
                         Show-Toast -Type Green
                     }
@@ -1199,7 +1230,7 @@ catch {
 
     if ($LogInitialized) {
 
-        Write-Log "Fatal error: $_" "ERROR"
+        Write-Log "Fatal error: $_" "ERROR" -SaveStats
     }
     else {
 
@@ -1215,9 +1246,7 @@ finally {
 
         if ($LogInitialized) {
 
-            Write-FinalStatistics
-
-            Write-Log "InternetFailover stopped." "WARNING"
+            Write-Log "InternetFailover stopped." "WARNING" -SaveStats
         }
 
         $Mutex.ReleaseMutex()
