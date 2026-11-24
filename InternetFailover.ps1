@@ -394,7 +394,7 @@ function Show-Metrics {
 $AppName = "InternetFailover"
 $AppID = "InternetFailover"
 
-$ToastTitle = "InternetFailover"
+$ToastTitle = "InternetFailover v$ScriptVersion"
 
 $ToastGreenMessage1 = "Status: Internet Restored"
 $ToastGreenMessage2 = "Primary connection restored"
