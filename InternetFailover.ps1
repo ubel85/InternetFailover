@@ -4,9 +4,13 @@
 # Backup: USB Tethering
 # ============================================================
 
+param(
+    [switch]$Install
+)
+
 # -------------------- SCRIPT INFORMATION --------------------
 
-$ScriptVersion = "1.4.4"
+$ScriptVersion = "1.5.0"
 
 # -------------------- CONFIGURATION -------------------------
 
@@ -31,7 +35,12 @@ $AdapterRetryInterval = 5
 $PingTimeout = 1500
 
 $MutexName = "Global\InternetFailoverMutex"
+$StopEventName = "Global\InternetFailoverStopEvent"
 
+$InstallDirectory = Join-Path $env:ProgramFiles "InternetFailover"
+$InstalledScript = Join-Path $InstallDirectory "InternetFailover.ps1"
+$TaskName = "InternetFailover"
+$AssetDirectory = Join-Path $env:LOCALAPPDATA "InternetFailover\assets"
 $DataDirectory = Join-Path $env:LOCALAPPDATA "InternetFailover\logs"
 $LogFile = Join-Path $DataDirectory "InternetFailover.log"
 $PreviousLogFile = Join-Path $DataDirectory "InternetFailover.prev.log"
@@ -39,10 +48,6 @@ $StatisticsFile = Join-Path $DataDirectory "InternetFailover.stats.txt"
 $PreviousStatisticsFile = Join-Path $DataDirectory "InternetFailover.prev.stats.txt"
 
 $StatisticsSaveInterval = 3600  # Seconds; 0 = disable periodic saving
-
-if (-not (Test-Path $DataDirectory)) {
-    New-Item -ItemType Directory -Path $DataDirectory -Force | Out-Null
-}
 
 # -------------------- ICON BASE64 ---------------------------
 
@@ -129,6 +134,7 @@ function Write-Log {
 
 function Initialize-Storage {
     try {
+        [IO.Directory]::CreateDirectory($DataDirectory) | Out-Null
         # Rotate only after the mutex has been acquired.
         if (Test-Path -LiteralPath $LogFile) {
             Move-Item -LiteralPath $LogFile -Destination $PreviousLogFile -Force -ErrorAction Stop
@@ -380,12 +386,629 @@ function Show-Metrics {
     }
 }
 
+# -------------------- TOAST MODULE ------------------------
+
+# -------------------- CONFIGURATION -------------------------
+
+$AppName = "InternetFailover"
+$AppID = "InternetFailover"
+
+$ToastTitle = "InternetFailover"
+
+$ToastGreenMessage1 = "Status: Ethernet Online"
+$ToastGreenMessage2 = "Primary channel restored"
+
+$ToastRedMessage1 = "Status: Ethernet Offline"
+$ToastRedMessage2 = "Backup channel activated"
+
+# -------------------- REGISTRATION PATHS --------------------
+
+$StartMenu = Join-Path $env:APPDATA `
+    "Microsoft\Windows\Start Menu\Programs"
+
+$ShortcutPath = Join-Path $StartMenu "$AppName.lnk"
+$PowerShellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+
+# -------------------- APP USER MODEL ID ---------------------
+
+$RegistrationSource = @"
+using System;
+using System.Runtime.InteropServices;
+using System.Runtime.InteropServices.ComTypes;
+
+namespace InternetFailoverRegistration
+{
+[StructLayout(LayoutKind.Sequential)]
+public struct PROPERTYKEY
+{
+    public Guid fmtid;
+    public uint pid;
+}
+
+[StructLayout(LayoutKind.Sequential)]
+public struct PROPVARIANT
+{
+    public ushort vt;
+    public ushort wReserved1;
+    public ushort wReserved2;
+    public ushort wReserved3;
+    public IntPtr p;
+    public IntPtr p2;
+}
+
+[ComImport]
+[Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
+[InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
+public interface IPropertyStore
+{
+    [PreserveSig]
+    int GetCount(out uint count);
+
+    [PreserveSig]
+    int GetAt(uint index, out PROPERTYKEY key);
+
+    [PreserveSig]
+    int GetValue(ref PROPERTYKEY key, out PROPVARIANT value);
+
+    [PreserveSig]
+    int SetValue(ref PROPERTYKEY key, ref PROPVARIANT value);
+
+    [PreserveSig]
+    int Commit();
+}
+
+public static class ShortcutRegistration
+{
+    private static readonly Guid ShellLinkCLSID =
+        new Guid("00021401-0000-0000-C000-000000000046");
+
+    private static PROPERTYKEY AppUserModelIDKey =
+        new PROPERTYKEY
+        {
+            fmtid = new Guid(
+                "9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"
+            ),
+            pid = 5
+        };
+
+    [DllImport("ole32.dll")]
+    private static extern int PropVariantClear(
+        ref PROPVARIANT value
+    );
+
+    public static void SetAppID(
+        string shortcutPath,
+        string appID
+    )
+    {
+        object shellLink = Activator.CreateInstance(
+            Type.GetTypeFromCLSID(ShellLinkCLSID)
+        );
+
+        try
+        {
+            IPersistFile persist = (IPersistFile)shellLink;
+
+            persist.Load(shortcutPath, 2);
+
+            IPropertyStore store = (IPropertyStore)shellLink;
+
+            PROPVARIANT value = new PROPVARIANT
+            {
+                vt = 31,
+                p = Marshal.StringToCoTaskMemUni(appID)
+            };
+
+            try
+            {
+                Marshal.ThrowExceptionForHR(
+                    store.SetValue(ref AppUserModelIDKey, ref value)
+                );
+
+                Marshal.ThrowExceptionForHR(
+                    store.Commit()
+                );
+
+                persist.Save(shortcutPath, true);
+            }
+            finally
+            {
+                PropVariantClear(ref value);
+            }
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(shellLink);
+        }
+    }
+
+    public static string GetAppID(string shortcutPath)
+    {
+        object shellLink = Activator.CreateInstance(
+            Type.GetTypeFromCLSID(ShellLinkCLSID)
+        );
+
+        try
+        {
+            IPersistFile persist = (IPersistFile)shellLink;
+
+            persist.Load(shortcutPath, 0);
+
+            IPropertyStore store = (IPropertyStore)shellLink;
+
+            PROPVARIANT value = new PROPVARIANT();
+
+            Marshal.ThrowExceptionForHR(
+                store.GetValue(ref AppUserModelIDKey, out value)
+            );
+
+            try
+            {
+                if (value.vt != 31 || value.p == IntPtr.Zero)
+                {
+                    return null;
+                }
+
+                return Marshal.PtrToStringUni(value.p);
+            }
+            finally
+            {
+                PropVariantClear(ref value);
+            }
+        }
+        finally
+        {
+            Marshal.ReleaseComObject(shellLink);
+        }
+    }
+}
+}
+"@
+
+# -------------------- REGISTER APPLICATION ------------------
+
+function Register-ToastApplication {
+    param([switch]$Force)
+
+    $NeedsRegistration = $true
+
+    if (-not $Force -and (Test-Path $ShortcutPath)) {
+        try {
+            $RegisteredAppID = `
+                [InternetFailoverRegistration.ShortcutRegistration]::GetAppID(
+                $ShortcutPath
+            )
+
+            if ($RegisteredAppID -eq $AppID) {
+                $NeedsRegistration = $false
+            }
+        }
+        catch {
+            $NeedsRegistration = $true
+        }
+    }
+
+    if (-not $NeedsRegistration) {
+        return $false
+    }
+
+    try {
+        if (-not (Test-Path $StartMenu)) {
+            New-Item -Path $StartMenu `
+                -ItemType Directory -Force | Out-Null
+        }
+
+        $WshShell = New-Object -ComObject WScript.Shell
+        $Shortcut = $WshShell.CreateShortcut($ShortcutPath)
+
+        $Shortcut.TargetPath = $PowerShellExe
+        $Shortcut.Arguments = '-NoProfile -WindowStyle Hidden -Command "exit"'
+        $Shortcut.WorkingDirectory = $PSHOME
+        $Shortcut.Description = $AppName
+        $Shortcut.IconLocation = "$PowerShellExe,0"
+
+        $Shortcut.Save()
+
+        [InternetFailoverRegistration.ShortcutRegistration]::SetAppID(
+            $ShortcutPath,
+            $AppID
+        )
+
+        if (-not (Test-Path $ShortcutPath)) {
+            throw "Shortcut not found after saving."
+        }
+
+        $RegisteredAppID = `
+            [InternetFailoverRegistration.ShortcutRegistration]::GetAppID(
+            $ShortcutPath
+        )
+
+        if ([string]::IsNullOrWhiteSpace($RegisteredAppID)) {
+            throw "AppUserModelID is missing from the shortcut properties."
+        }
+
+        if ($RegisteredAppID -ne $AppID) {
+            throw "AppUserModelID mismatch. Expected: '$AppID'; received: '$RegisteredAppID'."
+        }
+
+        return $true
+    }
+    catch {
+        throw "InternetFailover registration failed: $($_.Exception.Message)"
+    }
+}
+
+# -------------------- ICON FUNCTION -------------------------
+
+function Save-ToastIcon {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateNotNullOrEmpty()]
+        [string]$Base64,
+
+        [Parameter(Mandatory = $true)]
+        [ValidateNotNullOrEmpty()]
+        [string]$FileName
+    )
+
+    $Base64 = $Base64 -replace '\s', ''
+
+    try {
+        $Bytes = [Convert]::FromBase64String($Base64)
+    }
+    catch {
+        throw "Invalid Base64 for $FileName : $($_.Exception.Message)"
+    }
+
+    if ($Bytes.Length -lt 8) {
+        throw "File $FileName is too small to be a PNG."
+    }
+
+    $Signature = [BitConverter]::ToString($Bytes[0..7])
+
+    if ($Signature -ne "89-50-4E-47-0D-0A-1A-0A") {
+        throw "Data in $FileName is not a valid PNG."
+    }
+
+    $IconDirectory = $AssetDirectory
+
+    [IO.Directory]::CreateDirectory($IconDirectory) | Out-Null
+
+    $Path = Join-Path $IconDirectory $FileName
+
+    # Check whether the existing file matches the Base64 data
+    $WriteRequired = $true
+
+    if ([IO.File]::Exists($Path)) {
+        $ExistingBytes = [IO.File]::ReadAllBytes($Path)
+
+        if ($ExistingBytes.Length -eq $Bytes.Length) {
+            $WriteRequired = $false
+
+            for ($i = 0; $i -lt $Bytes.Length; $i++) {
+                if ($ExistingBytes[$i] -ne $Bytes[$i]) {
+                    $WriteRequired = $true
+                    break
+                }
+            }
+        }
+    }
+
+    # Create or update only when necessary
+    if ($WriteRequired) {
+        [IO.File]::WriteAllBytes($Path, $Bytes)
+    }
+
+    return ([System.Uri]::new($Path)).AbsoluteUri
+}
+
+# -------------------- INSTALLATION FUNCTIONS ----------------
+
+function Initialize-ToastResources {
+    param([switch]$Force)
+    $ErrorActionPreference = 'Stop'
+    # -------------------- COMPILE C# -------------------------
+
+    if (-not ("InternetFailoverRegistration.ShortcutRegistration" -as [type])) {
+        Add-Type -TypeDefinition $RegistrationSource `
+            -Language CSharp -ErrorAction Stop
+    }
+
+    # -------------------- INITIALIZE APPLICATION ------------
+
+    $RegistrationPerformed = Register-ToastApplication -Force:$Force
+
+    # -------------------- VALIDATE ICONS --------------------
+
+    foreach ($Icon in @(
+            @{ Name = "Green"; Data = $IconGreenBase64 },
+            @{ Name = "Red"; Data = $IconRedBase64 },
+            @{ Name = "Yellow"; Data = $IconYellowBase64 }
+        )) {
+        if ([string]::IsNullOrWhiteSpace($Icon.Data)) {
+            throw "Base64 is not specified for the $($Icon.Name) icon. Fill in the corresponding variable."
+        }
+    }
+
+    # -------------------- INITIALIZE ICONS ------------------
+
+    $script:IconGreenUri = Save-ToastIcon `
+        -Base64 $IconGreenBase64 `
+        -FileName "InternetFailover-Green.png"
+
+    $script:IconRedUri = Save-ToastIcon `
+        -Base64 $IconRedBase64 `
+        -FileName "InternetFailover-Red.png"
+
+    $script:IconYellowUri = Save-ToastIcon `
+        -Base64 $IconYellowBase64 `
+        -FileName "InternetFailover-Yellow.png"
+
+    return $RegistrationPerformed
+}
+
+function Initialize-ToastNotifier {
+    $ErrorActionPreference = 'Stop'
+    $script:ToastAvailable = $false
+    $script:Notifier = $null
+
+    [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+
+    [Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+
+    [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+
+    $script:Notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($AppID)
+
+    if ($null -eq $script:Notifier) {
+        throw "Failed to create Toast Notifier."
+    }
+
+    if ($script:Notifier.Setting -ne "Enabled") {
+        throw "Toast notifications are unavailable: $($script:Notifier.Setting)"
+    }
+
+    # Initialization successful
+    $script:ToastAvailable = $true
+}
+
+function Show-Toast {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet("Green", "Red", "Yellow")]
+        [string]$Type,
+
+        [string]$Title = $ToastTitle,
+
+        [string]$Message1,
+
+        [string]$Message2
+    )
+
+    if (-not $script:ToastAvailable) {
+        return
+    }
+
+    try {
+        switch ($Type) {
+            "Green" {
+                $IconUri = $IconGreenUri
+
+                if (-not $Message1) {
+                    $Message1 = $ToastGreenMessage1
+                }
+
+                if (-not $Message2) {
+                    $Message2 = $ToastGreenMessage2
+                }
+            }
+
+            "Red" {
+                $IconUri = $IconRedUri
+
+                if (-not $Message1) {
+                    $Message1 = $ToastRedMessage1
+                }
+
+                if (-not $Message2) {
+                    $Message2 = $ToastRedMessage2
+                }
+            }
+
+            "Yellow" {
+                $IconUri = $IconYellowUri
+
+                if (-not $Message1) {
+                    $Message1 = "Informational notification"
+                }
+            }
+        }
+
+        $SafeTitle = [System.Security.SecurityElement]::Escape($Title)
+        $SafeMessage1 = [System.Security.SecurityElement]::Escape($Message1)
+        $SafeMessage2 = [System.Security.SecurityElement]::Escape($Message2)
+
+        $Xml = @"
+<toast duration="long">
+    <visual>
+        <binding template="ToastGeneric">
+            <image placement="appLogoOverride" hint-crop="circle" src="$IconUri"/>
+            <text>$SafeTitle</text>
+            <text>$SafeMessage1</text>
+            <text>$SafeMessage2</text>
+        </binding>
+    </visual>
+</toast>
+"@
+
+        $ToastXml = New-Object Windows.Data.Xml.Dom.XmlDocument
+        $ToastXml.LoadXml($Xml)
+
+        $Toast = [Windows.UI.Notifications.ToastNotification]::new($ToastXml)
+
+        $script:Notifier.Show($Toast)
+    }
+    catch {
+        if ($Install) {
+            Write-Warning "Toast notification failed: $($_.Exception.Message)"
+        }
+        else {
+            Write-Log "Toast notification failed: $($_.Exception.Message)" "WARNING"
+        }
+    }
+}
+
+function Test-Administrator {
+    $Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
+    $Principal = New-Object Security.Principal.WindowsPrincipal($Identity)
+    return $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
+}
+
+function Register-FailoverTask {
+    $User = [Security.Principal.WindowsIdentity]::GetCurrent().Name
+    $ConHostExe = Join-Path $env:SystemRoot "System32\conhost.exe"
+    $Arguments = '--headless "{0}" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{1}"' -f $PowerShellExe, $InstalledScript
+    $Action = New-ScheduledTaskAction -Execute $ConHostExe -Argument $Arguments -WorkingDirectory $InstallDirectory
+    $Trigger = New-ScheduledTaskTrigger -AtLogOn -User $User
+    $Principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Highest
+    $Settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
+    Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Description 'InternetFailover network monitoring' -Force -ErrorAction Stop | Out-Null
+}
+
+function Install-InternetFailover {
+    $ErrorActionPreference = 'Stop'
+
+    if (-not (Test-Administrator)) {
+        throw 'Run PowerShell as administrator under the Windows account that will use InternetFailover.'
+    }
+
+    $ExistingTask = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
+    $InstallMutex = New-Object System.Threading.Mutex($false, $MutexName)
+    $Owned = $false
+    try {
+        try {
+            $Owned = $InstallMutex.WaitOne(0)
+        }
+        catch [System.Threading.AbandonedMutexException] {
+            $Owned = $true
+        }
+
+        if (-not $Owned) {
+            try {
+                $StopEvent = [System.Threading.EventWaitHandle]::OpenExisting($StopEventName)
+            }
+            catch [System.Threading.WaitHandleCannotBeOpenedException] {
+                throw 'The running version does not expose a shutdown signal. Stop it manually and retry.'
+            }
+
+            try {
+                Write-Host 'Stopping InternetFailover monitoring...'
+                $null = $StopEvent.Set()
+                Write-Host 'Waiting for monitoring process to exit...'
+                try {
+                    $Owned = $InstallMutex.WaitOne(10000)
+                }
+                catch [System.Threading.AbandonedMutexException] {
+                    $Owned = $true
+                }
+            }
+            finally {
+                $StopEvent.Dispose()
+            }
+
+            if (-not $Owned) {
+                throw 'Monitoring did not acknowledge the shutdown signal within the safety timeout.'
+            }
+        }
+
+        # The mutex protects files; the task must also finish before it is replaced.
+        if ($ExistingTask -and $ExistingTask.State -eq 'Running') {
+            $ShutdownDeadline = [DateTime]::UtcNow.AddSeconds(10)
+            do {
+                $Task = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
+                if ($Task.State -ne 'Running') { break }
+                if ([DateTime]::UtcNow -ge $ShutdownDeadline) {
+                    throw 'Monitoring released the mutex, but the scheduled task did not finish.'
+                }
+                Start-Sleep -Milliseconds 100
+            } while ($true)
+        }
+
+        [IO.Directory]::CreateDirectory($InstallDirectory) | Out-Null
+        [IO.Directory]::CreateDirectory($DataDirectory) | Out-Null
+        if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($InstalledScript)) {
+            Copy-Item -LiteralPath $PSCommandPath -Destination $InstalledScript -Force -ErrorAction Stop
+        }
+
+        $RegistrationPerformed = Initialize-ToastResources -Force
+        Register-FailoverTask
+    }
+    finally {
+        if ($Owned) { $InstallMutex.ReleaseMutex() }
+        $InstallMutex.Dispose()
+    }
+
+    Start-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
+    $Deadline = (Get-Date).AddSeconds(15)
+    do {
+        Start-Sleep -Milliseconds 500
+        $Task = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
+    } until ($Task.State -eq 'Running' -or (Get-Date) -ge $Deadline)
+
+    if ($Task.State -ne 'Running') {
+        throw 'Installation files and task were created, but the monitoring task did not enter Running state.'
+    }
+    Write-Host "InternetFailover v$ScriptVersion installed. Monitoring task started." -ForegroundColor Green
+
+    try {
+        if ($RegistrationPerformed) {
+            Start-Sleep -Seconds 5
+        }
+
+        Initialize-ToastNotifier
+
+        Show-Toast -Type Yellow `
+            -Message1 "Status: Installation Successful" `
+            -Message2 "InternetFailover monitoring started"
+    }
+    catch {
+        Write-Warning "Toast initialization failed: $($_.Exception.Message)"
+    }
+}
+
+# -------------------- PARAMETER DISPATCH ---------------------
+
+if ($Install) {
+    try {
+        Install-InternetFailover
+        exit 0
+    }
+    catch {
+        $InstallationError = $_.Exception.Message
+        Write-Host "Installation failed: $InstallationError" -ForegroundColor Red
+        try {
+            # Do not create installation resources just to report a failure.
+            $RedIconPath = Join-Path $AssetDirectory 'InternetFailover-Red.png'
+            if ((Test-Path -LiteralPath $ShortcutPath) -and (Test-Path -LiteralPath $RedIconPath)) {
+                $script:IconRedUri = ([System.Uri]::new($RedIconPath)).AbsoluteUri
+                Initialize-ToastNotifier
+                Show-Toast -Type Red -Message1 'Status: Installation Failed' -Message2 $InstallationError
+            }
+        }
+        catch {
+            Write-Warning "Toast notification unavailable: $($_.Exception.Message)"
+        }
+        exit 1
+    }
+}
+
 # -------------------- MUTEX ----------------------------------
 
 $Mutex = New-Object System.Threading.Mutex($false, $MutexName)
 
 $MutexOwned = $false
 $LogInitialized = $false
+$MonitorStopEvent = $null
 
 # -------------------- MAIN -----------------------------------
 
@@ -407,6 +1030,11 @@ try {
         return
     }
 
+    $MonitorStopEvent = [System.Threading.EventWaitHandle]::new(
+        $false, [System.Threading.EventResetMode]::ManualReset, $StopEventName
+    )
+    $null = $MonitorStopEvent.Reset()
+
     # Initialize log after acquiring mutex
 
     if (-not (Initialize-Storage)) {
@@ -419,487 +1047,23 @@ try {
 
     Write-Log "InternetFailover v$ScriptVersion started." "SUCCESS" -SaveStats
 
-    # -------------------- TOAST MODULE ------------------------
-
-    # -------------------- CONFIGURATION -------------------------
-
-    $AppName = "InternetFailover"
-    $AppID = "InternetFailover"
-
-    $ToastTitle = "InternetFailover"
-
-    $ToastGreenMessage1 = "Status: Ethernet Online"
-    $ToastGreenMessage2 = "Primary channel restored"
-
-    $ToastRedMessage1 = "Status: Ethernet Offline"
-    $ToastRedMessage2 = "Backup channel activated"
-
-    # -------------------- REGISTRATION PATHS --------------------
-
-    $StartMenu = Join-Path $env:APPDATA `
-        "Microsoft\Windows\Start Menu\Programs"
-
-    $ShortcutPath = Join-Path $StartMenu "$AppName.lnk"
-    $PowerShellExe = Join-Path $PSHOME "powershell.exe"
-
-    # -------------------- APP USER MODEL ID ---------------------
-
-    $RegistrationSource = @"
-using System;
-using System.Runtime.InteropServices;
-using System.Runtime.InteropServices.ComTypes;
-
-namespace InternetFailoverRegistration
-{
-    [StructLayout(LayoutKind.Sequential)]
-    public struct PROPERTYKEY
-    {
-        public Guid fmtid;
-        public uint pid;
-    }
-
-    [StructLayout(LayoutKind.Sequential)]
-    public struct PROPVARIANT
-    {
-        public ushort vt;
-        public ushort wReserved1;
-        public ushort wReserved2;
-        public ushort wReserved3;
-        public IntPtr p;
-        public IntPtr p2;
-    }
-
-    [ComImport]
-    [Guid("886D8EEB-8CF2-4446-8D02-CDBA1DBDCF99")]
-    [InterfaceType(ComInterfaceType.InterfaceIsIUnknown)]
-    public interface IPropertyStore
-    {
-        [PreserveSig]
-        int GetCount(out uint count);
-
-        [PreserveSig]
-        int GetAt(uint index, out PROPERTYKEY key);
-
-        [PreserveSig]
-        int GetValue(ref PROPERTYKEY key, out PROPVARIANT value);
-
-        [PreserveSig]
-        int SetValue(ref PROPERTYKEY key, ref PROPVARIANT value);
-
-        [PreserveSig]
-        int Commit();
-    }
-
-    public static class ShortcutRegistration
-    {
-        private static readonly Guid ShellLinkCLSID =
-            new Guid("00021401-0000-0000-C000-000000000046");
-
-        private static PROPERTYKEY AppUserModelIDKey =
-            new PROPERTYKEY
-            {
-                fmtid = new Guid(
-                    "9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3"
-                ),
-                pid = 5
-            };
-
-        [DllImport("ole32.dll")]
-        private static extern int PropVariantClear(
-            ref PROPVARIANT value
-        );
-
-        public static void SetAppID(
-            string shortcutPath,
-            string appID
-        )
-        {
-            object shellLink = Activator.CreateInstance(
-                Type.GetTypeFromCLSID(ShellLinkCLSID)
-            );
-
-            try
-            {
-                IPersistFile persist = (IPersistFile)shellLink;
-
-                persist.Load(shortcutPath, 2);
-
-                IPropertyStore store = (IPropertyStore)shellLink;
-
-                PROPVARIANT value = new PROPVARIANT
-                {
-                    vt = 31,
-                    p = Marshal.StringToCoTaskMemUni(appID)
-                };
-
-                try
-                {
-                    Marshal.ThrowExceptionForHR(
-                        store.SetValue(ref AppUserModelIDKey, ref value)
-                    );
-
-                    Marshal.ThrowExceptionForHR(
-                        store.Commit()
-                    );
-
-                    persist.Save(shortcutPath, true);
-                }
-                finally
-                {
-                    PropVariantClear(ref value);
-                }
-            }
-            finally
-            {
-                Marshal.ReleaseComObject(shellLink);
-            }
-        }
-
-        public static string GetAppID(string shortcutPath)
-        {
-            object shellLink = Activator.CreateInstance(
-                Type.GetTypeFromCLSID(ShellLinkCLSID)
-            );
-
-            try
-            {
-                IPersistFile persist = (IPersistFile)shellLink;
-
-                persist.Load(shortcutPath, 0);
-
-                IPropertyStore store = (IPropertyStore)shellLink;
-
-                PROPVARIANT value = new PROPVARIANT();
-
-                Marshal.ThrowExceptionForHR(
-                    store.GetValue(ref AppUserModelIDKey, out value)
-                );
-
-                try
-                {
-                    if (value.vt != 31 || value.p == IntPtr.Zero)
-                    {
-                        return null;
-                    }
-
-                    return Marshal.PtrToStringUni(value.p);
-                }
-                finally
-                {
-                    PropVariantClear(ref value);
-                }
-            }
-            finally
-            {
-                Marshal.ReleaseComObject(shellLink);
-            }
-        }
-    }
-}
-"@
-
-    # -------------------- REGISTER APPLICATION ------------------
-
-    function Register-ToastApplication {
-
-        $NeedsRegistration = $true
-
-        if (Test-Path $ShortcutPath) {
-            try {
-                $RegisteredAppID = `
-                    [InternetFailoverRegistration.ShortcutRegistration]::GetAppID(
-                    $ShortcutPath
-                )
-
-                if ($RegisteredAppID -eq $AppID) {
-                    $NeedsRegistration = $false
-                }
-            }
-            catch {
-                $NeedsRegistration = $true
-            }
-        }
-
-        if (-not $NeedsRegistration) {
-            return $false
-        }
-
-        try {
-            if (-not (Test-Path $StartMenu)) {
-                New-Item -Path $StartMenu `
-                    -ItemType Directory -Force | Out-Null
-            }
-
-            $WshShell = New-Object -ComObject WScript.Shell
-            $Shortcut = $WshShell.CreateShortcut($ShortcutPath)
-
-            $Shortcut.TargetPath = $PowerShellExe
-            $Shortcut.Arguments = '-NoProfile -WindowStyle Hidden -Command "exit"'
-            $Shortcut.WorkingDirectory = $PSHOME
-            $Shortcut.Description = $AppName
-            $Shortcut.IconLocation = "$PowerShellExe,0"
-
-            $Shortcut.Save()
-
-            [InternetFailoverRegistration.ShortcutRegistration]::SetAppID(
-                $ShortcutPath,
-                $AppID
-            )
-
-            if (-not (Test-Path $ShortcutPath)) {
-                throw "Shortcut not found after saving."
-            }
-
-            $RegisteredAppID = `
-                [InternetFailoverRegistration.ShortcutRegistration]::GetAppID(
-                $ShortcutPath
-            )
-
-            if ([string]::IsNullOrWhiteSpace($RegisteredAppID)) {
-                throw "AppUserModelID is missing from the shortcut properties."
-            }
-
-            if ($RegisteredAppID -ne $AppID) {
-                throw "AppUserModelID mismatch. Expected: '$AppID'; received: '$RegisteredAppID'."
-            }
-
-            return $true
-        }
-        catch {
-            throw "InternetFailover registration failed: $($_.Exception.Message)"
-        }
-    }
-
-    # -------------------- ICON FUNCTION -------------------------
-
-    function Save-ToastIcon {
-        param(
-            [Parameter(Mandatory = $true)]
-            [ValidateNotNullOrEmpty()]
-            [string]$Base64,
-
-            [Parameter(Mandatory = $true)]
-            [ValidateNotNullOrEmpty()]
-            [string]$FileName
-        )
-
-        $Base64 = $Base64 -replace '\s', ''
-
-        try {
-            $Bytes = [Convert]::FromBase64String($Base64)
-        }
-        catch {
-            throw "Invalid Base64 for $FileName : $($_.Exception.Message)"
-        }
-
-        if ($Bytes.Length -lt 8) {
-            throw "File $FileName is too small to be a PNG."
-        }
-
-        $Signature = [BitConverter]::ToString($Bytes[0..7])
-
-        if ($Signature -ne "89-50-4E-47-0D-0A-1A-0A") {
-            throw "Data in $FileName is not a valid PNG."
-        }
-
-        $IconDirectory = Join-Path $env:LOCALAPPDATA "InternetFailover"
-
-        [IO.Directory]::CreateDirectory($IconDirectory) | Out-Null
-
-        $Path = Join-Path $IconDirectory $FileName
-
-        # Check whether the existing file matches the Base64 data
-        $WriteRequired = $true
-
-        if ([IO.File]::Exists($Path)) {
-            $ExistingBytes = [IO.File]::ReadAllBytes($Path)
-
-            if ($ExistingBytes.Length -eq $Bytes.Length) {
-                $WriteRequired = $false
-
-                for ($i = 0; $i -lt $Bytes.Length; $i++) {
-                    if ($ExistingBytes[$i] -ne $Bytes[$i]) {
-                        $WriteRequired = $true
-                        break
-                    }
-                }
-            }
-        }
-
-        # Create or update only when necessary
-        if ($WriteRequired) {
-            [IO.File]::WriteAllBytes($Path, $Bytes)
-        }
-
-        return ([System.Uri]::new($Path)).AbsoluteUri
-    }
-
     # -------------------- INITIALIZE TOAST MODULE ---------------
 
     $script:ToastAvailable = $false
     $RegistrationPerformed = $false
-    $Notifier = $null
-
-    $PreviousErrorActionPreference = $ErrorActionPreference
 
     try {
-        $ErrorActionPreference = 'Stop'
-
-        # -------------------- COMPILE C# -------------------------
-
-        if (-not ("InternetFailoverRegistration.ShortcutRegistration" -as [type])) {
-            Add-Type -TypeDefinition $RegistrationSource `
-                -Language CSharp -ErrorAction Stop
-        }
-
-        # -------------------- INITIALIZE APPLICATION ------------
-
-        $RegistrationPerformed = Register-ToastApplication
-
-        # -------------------- VALIDATE ICONS --------------------
-
-        foreach ($Icon in @(
-                @{ Name = "Green"; Data = $IconGreenBase64 },
-                @{ Name = "Red"; Data = $IconRedBase64 },
-                @{ Name = "Yellow"; Data = $IconYellowBase64 }
-            )) {
-            if ([string]::IsNullOrWhiteSpace($Icon.Data)) {
-                throw "Base64 is not specified for the $($Icon.Name) icon. Fill in the corresponding variable."
-            }
-        }
-
-        # -------------------- INITIALIZE ICONS ------------------
-
-        $IconGreenUri = Save-ToastIcon `
-            -Base64 $IconGreenBase64 `
-            -FileName "InternetFailover-Green.png"
-
-        $IconRedUri = Save-ToastIcon `
-            -Base64 $IconRedBase64 `
-            -FileName "InternetFailover-Red.png"
-
-        $IconYellowUri = Save-ToastIcon `
-            -Base64 $IconYellowBase64 `
-            -FileName "InternetFailover-Yellow.png"
-
-        # -------------------- REGISTRATION DELAY ----------------
+        $RegistrationPerformed = Initialize-ToastResources
 
         if ($RegistrationPerformed) {
-            Start-Sleep -Seconds 5
+            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds(5))) { return }
         }
 
-        # -------------------- TOAST NOTIFIER --------------------
-
-        [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
-
-        [Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
-
-        [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
-
-        $Notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($AppID)
-
-        if ($null -eq $Notifier) {
-            throw "Failed to create Toast Notifier."
-        }
-
-        if ($Notifier.Setting -eq "Disabled") {
-            throw "System notifications for $AppID are disabled in Windows settings."
-        }
-
-        # Initialization successful
-        $script:ToastAvailable = $true
-
+        Initialize-ToastNotifier
     }
     catch {
         $script:ToastAvailable = $false
-
         Write-Log "Toast initialization failed: $($_.Exception.Message)" "WARNING"
-    }
-    finally {
-        $ErrorActionPreference = $PreviousErrorActionPreference
-    }
-
-    # -------------------- SHOW TOAST FUNCTION -------------------
-
-    function Show-Toast {
-        param(
-            [Parameter(Mandatory = $true)]
-            [ValidateSet("Green", "Red", "Yellow")]
-            [string]$Type,
-
-            [string]$Title = $ToastTitle,
-
-            [string]$Message1,
-
-            [string]$Message2
-        )
-
-        if (-not $script:ToastAvailable) {
-            return
-        }
-
-        try {
-            switch ($Type) {
-                "Green" {
-                    $IconUri = $IconGreenUri
-
-                    if (-not $Message1) {
-                        $Message1 = $ToastGreenMessage1
-                    }
-
-                    if (-not $Message2) {
-                        $Message2 = $ToastGreenMessage2
-                    }
-                }
-
-                "Red" {
-                    $IconUri = $IconRedUri
-
-                    if (-not $Message1) {
-                        $Message1 = $ToastRedMessage1
-                    }
-
-                    if (-not $Message2) {
-                        $Message2 = $ToastRedMessage2
-                    }
-                }
-
-                "Yellow" {
-                    $IconUri = $IconYellowUri
-
-                    if (-not $Message1) {
-                        $Message1 = "Informational notification"
-                    }
-                }
-            }
-
-            $SafeTitle = [System.Security.SecurityElement]::Escape($Title)
-            $SafeMessage1 = [System.Security.SecurityElement]::Escape($Message1)
-            $SafeMessage2 = [System.Security.SecurityElement]::Escape($Message2)
-
-            $Xml = @"
-<toast duration="long">
-    <visual>
-        <binding template="ToastGeneric">
-            <image placement="appLogoOverride" hint-crop="circle" src="$IconUri"/>
-            <text>$SafeTitle</text>
-            <text>$SafeMessage1</text>
-            <text>$SafeMessage2</text>
-        </binding>
-    </visual>
-</toast>
-"@
-
-            $ToastXml = New-Object Windows.Data.Xml.Dom.XmlDocument
-            $ToastXml.LoadXml($Xml)
-
-            $Toast = [Windows.UI.Notifications.ToastNotification]::new($ToastXml)
-
-            $Notifier.Show($Toast)
-        }
-        catch {
-            Write-Log "Toast notification failed: $($_.Exception.Message)" "WARNING"
-        }
     }
 
     # -------------------- REGISTRATION NOTIFICATION -------------
@@ -918,6 +1082,7 @@ namespace InternetFailoverRegistration
     $Ethernet = $null
 
     while (-not $Ethernet) {
+        if ($MonitorStopEvent.WaitOne(0)) { return }
 
         $Ethernet = Initialize-Ethernet
 
@@ -928,7 +1093,7 @@ namespace InternetFailoverRegistration
                 $WaitingForEthernet = $false
             }
 
-            Start-Sleep -Seconds $AdapterRetryInterval
+            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return }
         }
     }
 
@@ -955,6 +1120,7 @@ namespace InternetFailoverRegistration
     $Mode = $null
 
     while (-not $Mode) {
+        if ($MonitorStopEvent.WaitOne(0)) { return }
 
         # Refresh adapter parameters if available
         $Ethernet = Initialize-Ethernet
@@ -988,18 +1154,19 @@ namespace InternetFailoverRegistration
         }
 
         if (-not $Mode) {
-            Start-Sleep -Seconds $PrimaryCheckInterval
+            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($PrimaryCheckInterval))) { return }
         }
     }
 
     # Apply the required metric only when it differs
     while ($true) {
+        if ($MonitorStopEvent.WaitOne(0)) { return }
 
         $Ethernet = Initialize-Ethernet
 
         if (-not $Ethernet) {
             Write-Log "Waiting for Ethernet adapter to apply initial metric..." "WARNING"
-            Start-Sleep -Seconds $AdapterRetryInterval
+            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return }
             continue
         }
 
@@ -1017,7 +1184,7 @@ namespace InternetFailoverRegistration
         catch {
             $script:ErrorCount++
             Write-Log "Failed to read Ethernet metric: $_" "ERROR" -SaveStats
-            Start-Sleep -Seconds $AdapterRetryInterval
+            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return }
             continue
         }
 
@@ -1030,7 +1197,7 @@ namespace InternetFailoverRegistration
             break
         }
 
-        Start-Sleep -Seconds $AdapterRetryInterval
+        if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return }
     }
 
     # Initialize mode statistics
@@ -1053,14 +1220,15 @@ namespace InternetFailoverRegistration
     # -------------------- MAIN LOOP ---------------------------
 
     while ($true) {
+        if ($MonitorStopEvent.WaitOne(0)) { return }
 
         # Select check interval
 
         if ($Mode -eq "PRIMARY") {
-            Start-Sleep -Seconds $PrimaryCheckInterval
+            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($PrimaryCheckInterval))) { return }
         }
         else {
-            Start-Sleep -Seconds $BackupCheckInterval
+            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($BackupCheckInterval))) { return }
         }
 
         Save-StatisticsIfDue
@@ -1249,6 +1417,7 @@ finally {
             Write-Log "InternetFailover stopped." "WARNING" -SaveStats
         }
 
+        if ($null -ne $MonitorStopEvent) { $MonitorStopEvent.Dispose() }
         $Mutex.ReleaseMutex()
     }
 
