@@ -5,7 +5,8 @@
 # ============================================================
 
 param(
-    [switch]$Install
+    [switch]$Install,
+    [switch]$Uninstall
 )
 
 # -------------------- SCRIPT INFORMATION --------------------
@@ -849,7 +850,7 @@ function Show-Toast {
         $script:Notifier.Show($Toast)
     }
     catch {
-        if ($Install) {
+        if ($Install -or $Uninstall) {
             Write-Warning "Toast notification failed: $($_.Exception.Message)"
         }
         else {
@@ -875,19 +876,12 @@ function Register-FailoverTask {
     Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Description 'InternetFailover network monitoring' -Force -ErrorAction Stop | Out-Null
 }
 
-function Install-InternetFailover {
-    $ErrorActionPreference = 'Stop'
-
-    if (-not (Test-Administrator)) {
-        throw 'Run PowerShell as administrator under the Windows account that will use InternetFailover.'
-    }
-
-    $ExistingTask = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
-    $InstallMutex = New-Object System.Threading.Mutex($false, $MutexName)
+function Enter-MaintenanceMutex {
+    param($OperationMutex, $ExistingTask)
     $Owned = $false
     try {
         try {
-            $Owned = $InstallMutex.WaitOne(0)
+            $Owned = $OperationMutex.WaitOne(0)
         }
         catch [System.Threading.AbandonedMutexException] {
             $Owned = $true
@@ -906,7 +900,7 @@ function Install-InternetFailover {
                 $null = $StopEvent.Set()
                 Write-Host 'Waiting for monitoring process to exit...'
                 try {
-                    $Owned = $InstallMutex.WaitOne(10000)
+                    $Owned = $OperationMutex.WaitOne(10000)
                 }
                 catch [System.Threading.AbandonedMutexException] {
                     $Owned = $true
@@ -933,6 +927,27 @@ function Install-InternetFailover {
                 Start-Sleep -Milliseconds 100
             } while ($true)
         }
+
+        return $true
+    }
+    catch {
+        if ($Owned) { $OperationMutex.ReleaseMutex() }
+        throw
+    }
+}
+
+function Install-InternetFailover {
+    $ErrorActionPreference = 'Stop'
+
+    if (-not (Test-Administrator)) {
+        throw 'Run PowerShell as administrator under the Windows account that will use InternetFailover.'
+    }
+
+    $ExistingTask = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
+    $InstallMutex = New-Object System.Threading.Mutex($false, $MutexName)
+    $Owned = $false
+    try {
+        $Owned = Enter-MaintenanceMutex -OperationMutex $InstallMutex -ExistingTask $ExistingTask
 
         [IO.Directory]::CreateDirectory($InstallDirectory) | Out-Null
         [IO.Directory]::CreateDirectory($DataDirectory) | Out-Null
@@ -976,23 +991,90 @@ function Install-InternetFailover {
     }
 }
 
+function Uninstall-InternetFailover {
+    $ErrorActionPreference = 'Stop'
+    if (-not (Test-Administrator)) {
+        throw 'Run PowerShell as administrator under the Windows account that will use InternetFailover.'
+    }
+
+    $ExistingTask = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
+    $OperationMutex = New-Object System.Threading.Mutex($false, $MutexName)
+    $Owned = $false
+    try {
+        $Owned = Enter-MaintenanceMutex -OperationMutex $OperationMutex -ExistingTask $ExistingTask
+        $LocalDirectory = Split-Path -Parent $AssetDirectory
+        $HasInstallation = $ExistingTask -or (Test-Path -LiteralPath $InstallDirectory) -or (Test-Path -LiteralPath $LocalDirectory) -or (Test-Path -LiteralPath $ShortcutPath)
+        if (-not $HasInstallation) {
+            Write-Host 'InternetFailover is not installed.'
+            return
+        }
+
+        if ($ExistingTask) {
+            Unregister-ScheduledTask -TaskName $TaskName -TaskPath '\' -Confirm:$false -ErrorAction Stop
+        }
+
+        $Ethernet = Get-NetIPInterface -AddressFamily IPv4 -ErrorAction Stop |
+            Where-Object { $_.InterfaceAlias -eq $InterfaceEthernet }
+        if (-not $Ethernet) {
+            throw 'Ethernet interface not found. Network settings could not be restored.'
+        }
+        Set-NetIPInterface -InterfaceIndex $Ethernet.InterfaceIndex -AddressFamily IPv4 -AutomaticMetric Disabled -InterfaceMetric $PrimaryMetric -ErrorAction Stop
+        Set-NetIPInterface -InterfaceIndex $Ethernet.InterfaceIndex -AddressFamily IPv4 -AutomaticMetric Enabled -ErrorAction Stop
+
+        if (Test-Path -LiteralPath $InstallDirectory) {
+            Remove-Item -LiteralPath $InstallDirectory -Recurse -Force -ErrorAction Stop
+        }
+
+        try {
+            $YellowIconPath = Join-Path $AssetDirectory 'InternetFailover-Yellow.png'
+            if ((Test-Path -LiteralPath $ShortcutPath) -and (Test-Path -LiteralPath $YellowIconPath)) {
+                $script:IconYellowUri = ([System.Uri]::new($YellowIconPath)).AbsoluteUri
+                Initialize-ToastNotifier
+                Show-Toast -Type Yellow -Message1 'Status: Uninstalled' -Message2 'InternetFailover has been successfully uninstalled.'
+                Start-Sleep -Seconds 1
+            }
+        }
+        catch {
+            Write-Warning "Toast notification unavailable: $($_.Exception.Message)"
+        }
+
+        if (Test-Path -LiteralPath $ShortcutPath) {
+            Remove-Item -LiteralPath $ShortcutPath -Force -ErrorAction Stop
+        }
+        if (Test-Path -LiteralPath $LocalDirectory) {
+            Remove-Item -LiteralPath $LocalDirectory -Recurse -Force -ErrorAction Stop
+        }
+        Write-Host 'InternetFailover successfully uninstalled.' -ForegroundColor Green
+    }
+    finally {
+        if ($Owned) { $OperationMutex.ReleaseMutex() }
+        $OperationMutex.Dispose()
+    }
+}
+
 # -------------------- PARAMETER DISPATCH ---------------------
 
-if ($Install) {
+if ($Install -and $Uninstall) {
+    Write-Host 'Specify only one maintenance parameter.' -ForegroundColor Red
+    exit 1
+}
+
+if ($Install -or $Uninstall) {
+    $Operation = if ($Install) { 'Installation' } else { 'Uninstallation' }
     try {
-        Install-InternetFailover
+        if ($Install) { Install-InternetFailover } else { Uninstall-InternetFailover }
         exit 0
     }
     catch {
         $InstallationError = $_.Exception.Message
-        Write-Host "Installation failed: $InstallationError" -ForegroundColor Red
+        Write-Host "$Operation failed: $InstallationError" -ForegroundColor Red
         try {
             # Do not create installation resources just to report a failure.
             $RedIconPath = Join-Path $AssetDirectory 'InternetFailover-Red.png'
             if ((Test-Path -LiteralPath $ShortcutPath) -and (Test-Path -LiteralPath $RedIconPath)) {
                 $script:IconRedUri = ([System.Uri]::new($RedIconPath)).AbsoluteUri
                 Initialize-ToastNotifier
-                Show-Toast -Type Red -Message1 'Status: Installation Failed' -Message2 $InstallationError
+                Show-Toast -Type Red -Message1 "Status: $Operation Failed" -Message2 $InstallationError
             }
         }
         catch {
