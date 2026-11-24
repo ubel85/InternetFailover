@@ -396,11 +396,11 @@ $AppID = "InternetFailover"
 
 $ToastTitle = "InternetFailover"
 
-$ToastGreenMessage1 = "Status: Ethernet Online"
-$ToastGreenMessage2 = "Primary channel restored"
+$ToastGreenMessage1 = "Status: Internet Restored"
+$ToastGreenMessage2 = "Primary connection restored"
 
-$ToastRedMessage1 = "Status: Ethernet Offline"
-$ToastRedMessage2 = "Backup channel activated"
+$ToastRedMessage1 = "Status: Internet Unavailable"
+$ToastRedMessage2 = "Switched to backup connection"
 
 # -------------------- REGISTRATION PATHS --------------------
 
@@ -984,7 +984,7 @@ function Install-InternetFailover {
 
         Show-Toast -Type Yellow `
             -Message1 "Status: Installation Successful" `
-            -Message2 "InternetFailover monitoring started"
+            -Message2 "Monitoring started"
     }
     catch {
         Write-Warning "Toast initialization failed: $($_.Exception.Message)"
@@ -1030,7 +1030,7 @@ function Uninstall-InternetFailover {
             if ((Test-Path -LiteralPath $ShortcutPath) -and (Test-Path -LiteralPath $YellowIconPath)) {
                 $script:IconYellowUri = ([System.Uri]::new($YellowIconPath)).AbsoluteUri
                 Initialize-ToastNotifier
-                Show-Toast -Type Yellow -Message1 'Status: Uninstalled' -Message2 'InternetFailover has been successfully uninstalled.'
+                Show-Toast -Type Yellow -Message1 'Status: Uninstallation Successful' -Message2 'Application removed'
                 Start-Sleep -Seconds 1
             }
         }
@@ -1153,7 +1153,7 @@ try {
     if ($RegistrationPerformed -and $script:ToastAvailable) {
         Show-Toast -Type Yellow `
             -Message1 "Status: Application Registered" `
-            -Message2 "Toast notifications are now enabled"
+            -Message2 "Toast notifications enabled"
     }
 
     # -------------------- ETHERNET STARTUP -------------------
