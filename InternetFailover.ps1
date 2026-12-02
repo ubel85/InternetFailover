@@ -1,6 +1,6 @@
 # ============================================================
 # InternetFailover
-# Primary: Ethernet
+# Primary: User-selected network adapter
 # Backup: USB Tethering
 # ============================================================
 
@@ -15,8 +15,6 @@ param(
 $ScriptVersion = "1.5.0"
 
 # -------------------- CONFIGURATION -------------------------
-
-$InterfaceEthernet = "Ethernet"
 
 $PrimaryMetric = 10
 $BackupMetric = 9999
@@ -72,8 +70,8 @@ AAABAAUAEBAAAAAAIAASDQAAVgAAABgYAAAAACAAlA4AAGgNAAAgIAAAAAAgAHIQAAD8GwAAMDAAAAAA
 
 # -------------------- SCRIPT VARIABLES ----------------------
 
-$script:EthernetIP = $null
-$script:EthernetIndex = $null
+$script:PrimaryIP = $null
+$script:PrimaryIndex = $null
 
 # -------------------- STATISTICS VARIABLES ------------------
 
@@ -256,18 +254,17 @@ function Save-StatisticsIfDue {
     }
 }
 
-# -------------------- ETHERNET INITIALIZATION ----------------
+# -------------------- PRIMARY ADAPTER INITIALIZATION ----------------
 
 # Get adapter through .NET
 
-function Get-EthernetAdapter {
-
+function Get-PrimaryAdapter {
     try {
         return [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
-        Where-Object {
-            $_.Name -eq $InterfaceEthernet
-        } |
-        Select-Object -First 1
+            Where-Object {
+                [guid]$_.Id -eq $PrimaryAdapterGuid
+            } |
+            Select-Object -First 1
     }
     catch {
         return $null
@@ -276,9 +273,9 @@ function Get-EthernetAdapter {
 
 # Initialize adapter parameters through .NET
 
-function Initialize-Ethernet {
+function Initialize-PrimaryAdapter {
 
-    $Adapter = Get-EthernetAdapter
+    $Adapter = Get-PrimaryAdapter
 
     if (-not $Adapter) {
         return $null
@@ -308,6 +305,7 @@ function Initialize-Ethernet {
 
         return [PSCustomObject]@{
             Name           = $Adapter.Name
+            InterfaceGuid = [guid]$Adapter.Id
             Description    = $Adapter.Description
             Status         = $Adapter.OperationalStatus
             InterfaceIndex = $IPv4Properties.Index
@@ -325,7 +323,7 @@ function Initialize-Ethernet {
 
 function Test-PrimaryInternet {
 
-    if (-not $script:EthernetIP) {
+    if (-not $script:PrimaryIP) {
         return $false
     }
 
@@ -334,7 +332,7 @@ function Test-PrimaryInternet {
         $script:PingRequestCount++
 
         $PingResult = & ping.exe -4 `
-            -S $script:EthernetIP `
+            -S $script:PrimaryIP `
             -n 1 `
             -w $PingTimeout `
             $HostAddress 2>&1
@@ -349,16 +347,16 @@ function Test-PrimaryInternet {
     return $false
 }
 
-# -------------------- CHANGE ETHERNET METRIC ----------------
+# -------------------- CHANGE PRIMARY ADAPTER METRIC ----------------
 
-function Set-EthernetMetric {
+function Set-PrimaryMetric {
     param(
         [int]$Metric
     )
 
     try {
         Set-NetIPInterface `
-            -InterfaceIndex $script:EthernetIndex `
+            -InterfaceIndex $script:PrimaryIndex `
             -AddressFamily IPv4 `
             -AutomaticMetric Disabled `
             -InterfaceMetric $Metric `
@@ -369,7 +367,7 @@ function Set-EthernetMetric {
     catch {
         $script:ErrorCount++
 
-        Write-Log "Failed to change Ethernet metric to $Metric. Error: $_" "ERROR" -SaveStats
+        Write-Log "Failed to change Primary adapter metric to $Metric. Error: $_" "ERROR" -SaveStats
         return $false
     }
 }
@@ -1149,7 +1147,8 @@ function Register-FailoverTask {
 
     $User = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $ConHostExe = Join-Path $env:SystemRoot "System32\conhost.exe"
-    $Arguments = '--headless "{0}" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{1}" -PrimaryAdapterGuid "{2}"' -f $PowerShellExe, $InstalledScript, $AdapterGuid    $Action = New-ScheduledTaskAction -Execute $ConHostExe -Argument $Arguments -WorkingDirectory $InstallDirectory
+    $Arguments = '--headless "{0}" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{1}" -PrimaryAdapterGuid "{2}"' -f $PowerShellExe, $InstalledScript, $AdapterGuid
+    $Action = New-ScheduledTaskAction -Execute $ConHostExe -Argument $Arguments -WorkingDirectory $InstallDirectory
     $Trigger = New-ScheduledTaskTrigger -AtLogOn -User $User
     $Principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Highest
     $Settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
@@ -1301,6 +1300,7 @@ function Uninstall-InternetFailover {
     }
 
     $ExistingTask = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
+    $CurrentGuid = Get-InstalledPrimaryAdapterGuid -Task $ExistingTask
     $OperationMutex = New-Object System.Threading.Mutex($false, $MutexName)
     $Owned = $false
     try {
@@ -1316,14 +1316,14 @@ function Uninstall-InternetFailover {
             Unregister-ScheduledTask -TaskName $TaskName -TaskPath '\' -Confirm:$false -ErrorAction Stop
         }
 
-        $Ethernet = Get-NetIPInterface -AddressFamily IPv4 -ErrorAction Stop |
-            Where-Object { $_.InterfaceAlias -eq $InterfaceEthernet }
-        if (-not $Ethernet) {
-            throw 'Ethernet interface not found. Network settings could not be restored.'
+        # Restore the primary adapter metric
+        if ($null -ne $CurrentGuid) {
+            Restore-AdapterMetric -AdapterGuid $CurrentGuid
         }
-        Set-NetIPInterface -InterfaceIndex $Ethernet.InterfaceIndex -AddressFamily IPv4 -AutomaticMetric Disabled -InterfaceMetric $PrimaryMetric -ErrorAction Stop
-        Set-NetIPInterface -InterfaceIndex $Ethernet.InterfaceIndex -AddressFamily IPv4 -AutomaticMetric Enabled -ErrorAction Stop
-
+        else {
+            Write-Warning "Primary adapter GUID not found. Network settings could not be restored."
+        }
+       
         if (Test-Path -LiteralPath $InstallDirectory) {
             Remove-Item -LiteralPath $InstallDirectory -Recurse -Force -ErrorAction Stop
         }
@@ -1459,46 +1459,46 @@ try {
             -Message2 "Toast notifications enabled"
     }
 
-    # -------------------- ETHERNET STARTUP -------------------
+    # -------------------- PRIMARY ADAPTER STARTUP -------------------
 
-    # Initialize Ethernet and cache its parameters
+    # Initialize primary adapter and cache its parameters
 
-    $WaitingForEthernet = $true
-    $Ethernet = $null
+    $WaitingForPrimaryAdapter = $true
+    $PrimaryAdapter = $null
 
-    while (-not $Ethernet) {
+    while (-not $PrimaryAdapter) {
         if ($MonitorStopEvent.WaitOne(0)) { return }
 
-        $Ethernet = Initialize-Ethernet
+        $PrimaryAdapter = Initialize-PrimaryAdapter
 
-        if (-not $Ethernet) {
+        if (-not $PrimaryAdapter) {
 
-            if ($WaitingForEthernet) {
-                Write-Log "Waiting for Ethernet adapter and IPv4 address..." "WARNING"
-                $WaitingForEthernet = $false
+            if ($WaitingForPrimaryAdapter) {
+                Write-Log "Waiting for Primary adapter and IPv4 address..." "WARNING"
+                $WaitingForPrimaryAdapter = $false
             }
 
             if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return }
         }
     }
 
-    $script:EthernetIP = $Ethernet.IPv4
-    $script:EthernetIndex = $Ethernet.InterfaceIndex
+    $script:PrimaryIP = $PrimaryAdapter.IPv4
+    $script:PrimaryIndex = $PrimaryAdapter.InterfaceIndex
 
-    Write-Log "Ethernet initialized. IP: $script:EthernetIP | Index: $script:EthernetIndex" "SUCCESS"
+    Write-Log "Primary adapter initialized. Name: $($PrimaryAdapter.Name) | GUID: $PrimaryAdapterGuid | IP: $script:PrimaryIP | Index: $script:PrimaryIndex" "SUCCESS"
 
     Show-Metrics
 
-    # Determine initial mode by checking actual Ethernet connectivity
+    # Determine initial mode by checking actual Primary adapter connectivity
 
     $CurrentMetric = (
         Get-NetIPInterface `
-            -InterfaceIndex $script:EthernetIndex `
+            -InterfaceIndex $script:PrimaryIndex `
             -AddressFamily IPv4 `
             -ErrorAction Stop
     ).InterfaceMetric
 
-    Write-Log "Current Ethernet metric: $CurrentMetric"
+    Write-Log "Current Primary adapter metric: $CurrentMetric"
 
     $FailureCount = 0
     $SuccessCount = 0
@@ -1508,11 +1508,11 @@ try {
         if ($MonitorStopEvent.WaitOne(0)) { return }
 
         # Refresh adapter parameters if available
-        $Ethernet = Initialize-Ethernet
+        $PrimaryAdapter = Initialize-PrimaryAdapter
 
-        if ($Ethernet) {
-            $script:EthernetIP = $Ethernet.IPv4
-            $script:EthernetIndex = $Ethernet.InterfaceIndex
+        if ($PrimaryAdapter) {
+            $script:PrimaryIP = $PrimaryAdapter.IPv4
+            $script:PrimaryIndex = $PrimaryAdapter.InterfaceIndex
             $PrimaryAvailable = Test-PrimaryInternet
         }
         else {
@@ -1547,28 +1547,28 @@ try {
     while ($true) {
         if ($MonitorStopEvent.WaitOne(0)) { return }
 
-        $Ethernet = Initialize-Ethernet
+        $PrimaryAdapter = Initialize-PrimaryAdapter
 
-        if (-not $Ethernet) {
-            Write-Log "Waiting for Ethernet adapter to apply initial metric..." "WARNING"
+        if (-not $PrimaryAdapter) {
+            Write-Log "Waiting for Primary adapter to apply initial metric..." "WARNING"
             if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return }
             continue
         }
 
-        $script:EthernetIP = $Ethernet.IPv4
-        $script:EthernetIndex = $Ethernet.InterfaceIndex
+        $script:PrimaryIP = $PrimaryAdapter.IPv4
+        $script:PrimaryIndex = $PrimaryAdapter.InterfaceIndex
 
         try {
             $CurrentMetric = (
                 Get-NetIPInterface `
-                    -InterfaceIndex $script:EthernetIndex `
+                    -InterfaceIndex $script:PrimaryIndex `
                     -AddressFamily IPv4 `
                     -ErrorAction Stop
             ).InterfaceMetric
         }
         catch {
             $script:ErrorCount++
-            Write-Log "Failed to read Ethernet metric: $_" "ERROR" -SaveStats
+            Write-Log "Failed to read Primary adapter metric: $_" "ERROR" -SaveStats
             if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return }
             continue
         }
@@ -1577,8 +1577,8 @@ try {
             break
         }
 
-        if (Set-EthernetMetric -Metric $RequiredMetric) {
-            Write-Log "Ethernet metric changed: $CurrentMetric -> $RequiredMetric" "WARNING"
+        if (Set-PrimaryMetric -Metric $RequiredMetric) {
+            Write-Log "Primary adapter metric changed: $CurrentMetric -> $RequiredMetric" "WARNING"
             break
         }
 
@@ -1590,10 +1590,10 @@ try {
     $script:ModeStartTime = Get-Date
 
     if ($Mode -eq "PRIMARY") {
-        Write-Log "Initial mode: PRIMARY. Ethernet metric: $RequiredMetric" "SUCCESS" -SaveStats
+        Write-Log "Initial mode: PRIMARY. Primary adapter metric: $RequiredMetric" "SUCCESS" -SaveStats
     }
     else {
-        Write-Log "Initial mode: BACKUP. Ethernet metric: $RequiredMetric" "WARNING" -SaveStats
+        Write-Log "Initial mode: BACKUP. Primary adapter metric: $RequiredMetric" "WARNING" -SaveStats
     }
 
     # Initialize counters and state
@@ -1620,13 +1620,13 @@ try {
 
         # Check whether adapter exists through .NET
 
-        $Adapter = Get-EthernetAdapter
+        $Adapter = Get-PrimaryAdapter
 
         if (-not $Adapter) {
 
             if (-not $AdapterWasUnavailable) {
 
-                Write-Log "Ethernet adapter is unavailable." "WARNING"
+                Write-Log "Primary adapter is unavailable." "WARNING"
 
                 $AdapterWasUnavailable = $true
             }
@@ -1637,7 +1637,7 @@ try {
 
                 if ($FailureCount -ge $FailureThreshold) {
 
-                    Write-Log "Primary connection lost: Ethernet adapter unavailable." "ERROR"
+                    Write-Log "Primary connection lost: Primary adapter unavailable." "ERROR"
 
                     Set-StatisticsMode -NewMode "BACKUP"
 
@@ -1648,7 +1648,7 @@ try {
 
                     $BackupMetricPending = $true
 
-                    Write-Log "Switched to BACKUP mode. Waiting for Ethernet adapter." "WARNING" -SaveStats
+                    Write-Log "Switched to BACKUP mode. Waiting for Primary adapter." "WARNING" -SaveStats
 
                     Show-Toast -Type Red
                 }
@@ -1661,16 +1661,16 @@ try {
 
         if ($AdapterWasUnavailable) {
 
-            $Ethernet = Initialize-Ethernet
+            $PrimaryAdapter = Initialize-PrimaryAdapter
 
-            if (-not $Ethernet) {
+            if (-not $PrimaryAdapter) {
                 continue
             }
 
-            $script:EthernetIP = $Ethernet.IPv4
-            $script:EthernetIndex = $Ethernet.InterfaceIndex
+            $script:PrimaryIP = $PrimaryAdapter.IPv4
+            $script:PrimaryIndex = $PrimaryAdapter.InterfaceIndex
 
-            Write-Log "Ethernet adapter restored. IP: $script:EthernetIP | Index: $script:EthernetIndex" "SUCCESS"
+            Write-Log "Primary adapter restored. IP: $script:PrimaryIP | Index: $script:PrimaryIndex" "SUCCESS"
 
             $AdapterWasUnavailable = $false
 
@@ -1683,11 +1683,11 @@ try {
 
         if ($Mode -eq "BACKUP" -and $BackupMetricPending) {
 
-            if (Set-EthernetMetric -Metric $BackupMetric) {
+            if (Set-PrimaryMetric -Metric $BackupMetric) {
 
                 $BackupMetricPending = $false
 
-                Write-Log "Ethernet metric set to $BackupMetric." "SUCCESS"
+                Write-Log "Primary adapter metric set to $BackupMetric." "SUCCESS"
             }
         }
 
@@ -1711,7 +1711,7 @@ try {
 
                     Write-Log "Primary internet connection lost." "ERROR"
 
-                    if (Set-EthernetMetric -Metric $BackupMetric) {
+                    if (Set-PrimaryMetric -Metric $BackupMetric) {
 
                         Set-StatisticsMode -NewMode "BACKUP"
 
@@ -1722,7 +1722,7 @@ try {
 
                         $BackupMetricPending = $false
 
-                        Write-Log "Switched to BACKUP mode. Ethernet metric: $BackupMetric" "SUCCESS" -SaveStats
+                        Write-Log "Switched to BACKUP mode. Primary adapter metric: $BackupMetric" "SUCCESS" -SaveStats
 
                         Show-Toast -Type Red
                     }
@@ -1744,7 +1744,7 @@ try {
 
                 if ($SuccessCount -ge $SuccessThreshold) {
 
-                    if (Set-EthernetMetric -Metric $PrimaryMetric) {
+                    if (Set-PrimaryMetric -Metric $PrimaryMetric) {
 
                         Set-StatisticsMode -NewMode "PRIMARY"
 
@@ -1757,7 +1757,7 @@ try {
 
                         Write-Log "Primary internet connection restored." "SUCCESS"
 
-                        Write-Log "Switched to PRIMARY mode. Ethernet metric: $PrimaryMetric" "SUCCESS" -SaveStats
+                        Write-Log "Switched to PRIMARY mode. Primary adapter metric: $PrimaryMetric" "SUCCESS" -SaveStats
 
                         Show-Toast -Type Green
                     }
