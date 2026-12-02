@@ -6,7 +6,8 @@
 
 param(
     [switch]$Install,
-    [switch]$Uninstall
+    [switch]$Uninstall,
+    [guid]$PrimaryAdapterGuid
 )
 
 # -------------------- SCRIPT INFORMATION --------------------
@@ -721,6 +722,224 @@ function Save-ToastIcon {
     return ([System.Uri]::new($Path)).AbsoluteUri
 }
 
+# -------------------- PRIMARY ADAPTER SELECTION -------------
+function Get-PrimaryAdapterCandidates {
+    Get-NetAdapter |
+        Where-Object { $_.HardwareInterface -eq $true }
+}
+
+function Get-AdapterByGuid {
+    param(
+        [Parameter(Mandatory = $true)]
+        [guid]$AdapterGuid
+    )
+
+    Get-NetAdapter -ErrorAction Stop |
+        Where-Object {
+            [guid]$_.InterfaceGuid -eq $AdapterGuid
+        } |
+        Select-Object -First 1
+}
+
+function Restore-AdapterMetric {
+    param(
+        [Parameter(Mandatory = $true)]
+        [guid]$AdapterGuid
+    )
+
+    $Adapter = Get-AdapterByGuid -AdapterGuid $AdapterGuid
+
+    if ($null -eq $Adapter) {
+        return
+    }
+
+    Set-NetIPInterface `
+        -InterfaceIndex $Adapter.InterfaceIndex `
+        -AddressFamily IPv4 `
+        -AutomaticMetric Enabled `
+        -ErrorAction Stop
+}
+
+function Get-RecommendedPrimaryAdapter {
+    param (
+        [array]$Candidates
+    )
+
+    # Get IPv4 default routes
+    $routes = @(
+        Get-NetRoute -AddressFamily IPv4 |
+            Where-Object { $_.DestinationPrefix -eq '0.0.0.0/0' }
+    )
+
+    # Rank eligible adapters
+    $ranked = @(
+        foreach ($adapter in $Candidates) {
+            if ($adapter.Status -ne 'Up') {
+                continue
+            }
+
+            $route = $routes |
+                Where-Object {
+                    $_.InterfaceIndex -eq $adapter.InterfaceIndex
+                } |
+                Sort-Object { $_.RouteMetric + $_.InterfaceMetric } |
+                Select-Object -First 1
+
+            if (-not $route) {
+                continue
+            }
+
+            [PSCustomObject]@{
+                Name          = $adapter.Name
+                InterfaceGuid = [guid]$adapter.InterfaceGuid
+                IsPCI         = $adapter.PnPDeviceID -like 'PCI\*'
+                TotalMetric   = $route.RouteMetric + $route.InterfaceMetric
+            }
+        }
+    )
+
+    # Prioritize PCI adapters, then lowest total metric
+    $ranked = @(
+        $ranked | Sort-Object `
+            @{Expression = 'IsPCI'; Descending = $true},
+            @{Expression = 'TotalMetric'; Descending = $false}
+    )
+
+    # Determine the recommended adapter
+    if ($ranked.Count -eq 1) {
+        return $ranked[0]
+    }
+
+    if ($ranked.Count -gt 1) {
+        if (
+            $ranked[0].IsPCI -ne $ranked[1].IsPCI -or
+            $ranked[0].TotalMetric -ne $ranked[1].TotalMetric
+        ) {
+            return $ranked[0]
+        }
+    }
+
+    return $null
+}
+
+function Get-AdapterConnectionDetails {
+    param (
+        $Adapter
+    )
+
+    if ($Adapter.Status -ne 'Up') {
+        return $Adapter.Status
+    }
+
+    $addresses = @(
+        Get-NetIPAddress `
+            -InterfaceIndex $Adapter.InterfaceIndex `
+            -AddressFamily IPv4 `
+            -ErrorAction SilentlyContinue |
+            Select-Object -ExpandProperty IPAddress
+    )
+
+    if ($addresses.Count -gt 0) {
+        return ($addresses -join ', ')
+    }
+
+    return "No IPv4 address"
+}
+
+function Select-PrimaryAdapter {
+    param (
+        [array]$Candidates,
+        $Recommended,
+        $CurrentGuid = $null
+    )
+
+    if ($Candidates.Count -eq 0) {
+        Write-Host "No network adapters found." -ForegroundColor Red
+        return $null
+    }
+
+    $defaultChoice = $null
+    $currentChoice = $null
+    $recommendedChoice = $null
+
+    Write-Host "`nSelect the primary network adapter:"
+    Write-Host ""
+
+    for ($i = 0; $i -lt $Candidates.Count; $i++) {
+        $adapter = $Candidates[$i]
+        $adapterGuid = [guid]$adapter.InterfaceGuid
+        $label = ""
+
+        if (
+            $Recommended -and
+            $adapterGuid -eq $Recommended.InterfaceGuid
+        ) {
+            $label += " (Recommended)"
+            $recommendedChoice = $i + 1
+        }
+
+        if (
+            $null -ne $CurrentGuid -and
+            $adapterGuid -eq [guid]$CurrentGuid
+        ) {
+            $label += " (Current)"
+            $currentChoice = $i + 1
+        }
+
+        $details = Get-AdapterConnectionDetails -Adapter $adapter
+
+        Write-Host "[$($i + 1)] $($adapter.Name) - $details$label"
+    }
+
+    Write-Host "[0] Cancel"
+    Write-Host ""
+
+    # Determine the default choice
+    if ($Candidates.Count -eq 1) {
+        $defaultChoice = 1
+    }
+    elseif ($null -ne $currentChoice) {
+        $defaultChoice = $currentChoice
+    }
+    elseif ($null -ne $recommendedChoice) {
+        $defaultChoice = $recommendedChoice
+    }
+
+    # Build the input prompt
+    $prompt = "Select an adapter"
+
+    if ($null -ne $defaultChoice) {
+        $prompt += " [$defaultChoice]"
+    }
+
+    # Read and validate user input
+    while ($true) {
+        $choice = Read-Host $prompt
+
+        if (
+            $choice -eq "" -and
+            $null -ne $defaultChoice
+        ) {
+            $choice = [string]$defaultChoice
+        }
+
+        $number = 0
+
+        if ([int]::TryParse($choice, [ref]$number)) {
+            if ($number -eq 0) {
+                Write-Host "Selection cancelled."
+                return $null
+            }
+
+            if ($number -ge 1 -and $number -le $Candidates.Count) {
+                return $Candidates[$number - 1]
+            }
+        }
+
+        Write-Host "Invalid choice. Please enter a number between 0 and $($Candidates.Count)." -ForegroundColor Yellow
+    }
+}
+
 # -------------------- INSTALLATION FUNCTIONS ----------------
 
 function Initialize-ToastResources {
@@ -892,11 +1111,45 @@ function Test-Administrator {
     return $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
 
+function Get-InstalledPrimaryAdapterGuid {
+    param(
+        $Task
+    )
+
+    if ($null -eq $Task) {
+        return $null
+    }
+
+    foreach ($Action in $Task.Actions) {
+        if ($Action.Arguments -match '-PrimaryAdapterGuid\s+"([^"]+)"') {
+            $AdapterGuid = [guid]::Empty
+
+            if ([guid]::TryParse($Matches[1], [ref]$AdapterGuid)) {
+                return $AdapterGuid
+            }
+        }
+    }
+
+    # Legacy installation without a stored adapter GUID
+    $LegacyAdapter = Get-NetAdapter -Name "Ethernet" `
+        -ErrorAction SilentlyContinue
+
+    if ($null -ne $LegacyAdapter) {
+        return [guid]$LegacyAdapter.InterfaceGuid
+    }
+
+    return $null
+}
+
 function Register-FailoverTask {
+    param(
+        [Parameter(Mandatory = $true)]
+        [guid]$AdapterGuid
+    )
+
     $User = [Security.Principal.WindowsIdentity]::GetCurrent().Name
     $ConHostExe = Join-Path $env:SystemRoot "System32\conhost.exe"
-    $Arguments = '--headless "{0}" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{1}"' -f $PowerShellExe, $InstalledScript
-    $Action = New-ScheduledTaskAction -Execute $ConHostExe -Argument $Arguments -WorkingDirectory $InstallDirectory
+    $Arguments = '--headless "{0}" -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -File "{1}" -PrimaryAdapterGuid "{2}"' -f $PowerShellExe, $InstalledScript, $AdapterGuid    $Action = New-ScheduledTaskAction -Execute $ConHostExe -Argument $Arguments -WorkingDirectory $InstallDirectory
     $Trigger = New-ScheduledTaskTrigger -AtLogOn -User $User
     $Principal = New-ScheduledTaskPrincipal -UserId $User -LogonType Interactive -RunLevel Highest
     $Settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
@@ -971,10 +1224,33 @@ function Install-InternetFailover {
     }
 
     $ExistingTask = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
+    $CurrentGuid = Get-InstalledPrimaryAdapterGuid -Task $ExistingTask
+    
+    # Select the primary network adapter
+    $Candidates = @(Get-PrimaryAdapterCandidates)
+
+    $Recommended = Get-RecommendedPrimaryAdapter `
+        -Candidates $Candidates
+
+    $SelectedAdapter = Select-PrimaryAdapter `
+        -Candidates $Candidates `
+        -Recommended $Recommended `
+        -CurrentGuid $CurrentGuid
+
+    if ($null -eq $SelectedAdapter) {
+        return
+    }
+
+    $SelectedGuid = [guid]$SelectedAdapter.InterfaceGuid
     $InstallMutex = New-Object System.Threading.Mutex($false, $MutexName)
     $Owned = $false
     try {
         $Owned = Enter-MaintenanceMutex -OperationMutex $InstallMutex -ExistingTask $ExistingTask
+
+        # Restore the previous adapter metric if the primary adapter has changed
+        if ($null -ne $CurrentGuid -and $CurrentGuid -ne $SelectedGuid) {
+            Restore-AdapterMetric -AdapterGuid $CurrentGuid
+        }
 
         [IO.Directory]::CreateDirectory($InstallDirectory) | Out-Null
         [IO.Directory]::CreateDirectory($DataDirectory) | Out-Null
@@ -983,7 +1259,7 @@ function Install-InternetFailover {
         }
 
         $RegistrationPerformed = Initialize-ToastResources -Force
-        Register-FailoverTask
+        Register-FailoverTask -AdapterGuid $SelectedGuid
     }
     finally {
         if ($Owned) { $InstallMutex.ReleaseMutex() }
