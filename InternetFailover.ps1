@@ -1228,7 +1228,7 @@ function Install-InternetFailover {
         -CurrentGuid $CurrentGuid
 
     if ($null -eq $SelectedAdapter) {
-        return
+        exit 2
     }
 
     $SelectedGuid = [guid]$SelectedAdapter.InterfaceGuid
