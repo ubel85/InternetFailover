@@ -275,7 +275,9 @@ function Get-PrimaryAdapter {
 
 function Initialize-PrimaryAdapter {
 
-    $Adapter = Get-PrimaryAdapter
+    param (
+        $Adapter = (Get-PrimaryAdapter)
+    )
 
     if (-not $Adapter) {
         return $null
@@ -299,18 +301,23 @@ function Initialize-PrimaryAdapter {
         } |
         Select-Object -First 1
 
-        if (-not $IPv4Address) {
-            return $null
-        }
-
         return [PSCustomObject]@{
             Name           = $Adapter.Name
             InterfaceGuid = [guid]$Adapter.Id
             Description    = $Adapter.Description
             Status         = $Adapter.OperationalStatus
             InterfaceIndex = $IPv4Properties.Index
-            IPv4           = $IPv4Address.Address.IPAddressToString
-            PrefixLength   = $IPv4Address.PrefixLength
+            IPv4 = if ($IPv4Address) {
+                $IPv4Address.Address.IPAddressToString
+            } else {
+                $null
+            }
+
+            PrefixLength = if ($IPv4Address) {
+                $IPv4Address.PrefixLength
+            } else {
+                $null
+            }
             MacAddress     = $Adapter.GetPhysicalAddress().ToString()
         }
     }
@@ -1511,12 +1518,12 @@ try {
     $WaitingForPrimaryAdapter = $true
     $PrimaryAdapter = $null
 
-    while (-not $PrimaryAdapter) {
+    while (-not $PrimaryAdapter -or -not $PrimaryAdapter.IPv4) {
         if ($MonitorStopEvent.WaitOne(0)) { return }
 
         $PrimaryAdapter = Initialize-PrimaryAdapter
 
-        if (-not $PrimaryAdapter) {
+        if (-not $PrimaryAdapter -or -not $PrimaryAdapter.IPv4) {
 
             if ($WaitingForPrimaryAdapter) {
                 Write-Log "Waiting for primary adapter and IPv4 address..." "WARNING"
@@ -1663,18 +1670,41 @@ try {
 
         Save-StatisticsIfDue
 
-        # Check whether adapter exists through .NET
+        # Refresh adapter parameters once per monitoring cycle
 
         $Adapter = Get-PrimaryAdapter
+        $CurrentAdapter = Initialize-PrimaryAdapter -Adapter $Adapter
 
-        if (-not $Adapter) {
+        if (-not $CurrentAdapter -or -not $CurrentAdapter.IPv4) {
 
             if (-not $AdapterWasUnavailable) {
 
-                Write-Log "Primary adapter is unavailable." "WARNING"
+                if (-not $Adapter) {
+                    Write-Log "Primary adapter is unavailable." "WARNING"
+                }
+                else {
+                    Write-Log "Primary adapter has no usable IPv4 address." "WARNING"
+                }
+
+                if ($script:PrimaryIP) {
+                    Write-Log "Primary adapter IPv4 address changed: $script:PrimaryIP -> unavailable" "INFO"
+                }
 
                 $AdapterWasUnavailable = $true
             }
+
+            $PreviousIndex = $script:PrimaryIndex
+            $script:PrimaryIP = $null
+            $script:PrimaryIndex = if ($CurrentAdapter) {
+                $CurrentAdapter.InterfaceIndex
+            } else {
+                $null
+            }
+            
+            if ($Mode -eq "BACKUP" -and $PreviousIndex -ne $script:PrimaryIndex) {
+                $BackupMetricPending = $true
+            }
+            $SuccessCount = 0
 
             if ($Mode -eq "PRIMARY") {
 
@@ -1682,7 +1712,7 @@ try {
 
                 if ($FailureCount -ge $FailureThreshold) {
 
-                    Write-Log "Primary connection lost: primary adapter unavailable." "ERROR"
+                    Write-Log "Primary connection lost: primary adapter or IPv4 unavailable." "ERROR"
 
                     Set-StatisticsMode -NewMode "BACKUP"
 
@@ -1690,30 +1720,45 @@ try {
 
                     $FailureCount = 0
                     $SuccessCount = 0
-
                     $BackupMetricPending = $true
 
-                    Write-Log "Switched to BACKUP mode. Waiting for primary adapter." "WARNING" -SaveStats
+                    Write-Log "Switched to BACKUP mode. Waiting for primary adapter and IPv4 address." "WARNING" -SaveStats
 
                     Show-Toast -Type Red
+                }
+            }
+
+            if ($Mode -eq "BACKUP" -and $BackupMetricPending -and $CurrentAdapter) {
+
+                if (Set-PrimaryMetric -Metric $BackupMetric) {
+
+                    $BackupMetricPending = $false
+
+                    Write-Log "Primary adapter metric set to $BackupMetric." "SUCCESS"
                 }
             }
 
             continue
         }
 
-        # Refresh cached parameters only after adapter recovery
+        # Update cached IPv4 address and interface index
 
-        if ($AdapterWasUnavailable) {
+        $PreviousIP = $script:PrimaryIP
+        $PreviousIndex = $script:PrimaryIndex
 
-            $PrimaryAdapter = Initialize-PrimaryAdapter
+        $script:PrimaryIP = $CurrentAdapter.IPv4
+        $script:PrimaryIndex = $CurrentAdapter.InterfaceIndex
 
-            if (-not $PrimaryAdapter) {
-                continue
+        if ($PreviousIP -ne $script:PrimaryIP) {
+
+            if (-not $PreviousIP) {
+                $PreviousIP = "unavailable"
             }
 
-            $script:PrimaryIP = $PrimaryAdapter.IPv4
-            $script:PrimaryIndex = $PrimaryAdapter.InterfaceIndex
+            Write-Log "Primary adapter IPv4 address changed: $PreviousIP -> $script:PrimaryIP" "INFO"
+        }
+
+        if ($AdapterWasUnavailable) {
 
             Write-Log "Primary adapter restored. IP: $script:PrimaryIP | Index: $script:PrimaryIndex" "SUCCESS"
 
@@ -1722,6 +1767,10 @@ try {
             if ($Mode -eq "BACKUP") {
                 $BackupMetricPending = $true
             }
+        }
+
+        if ($Mode -eq "BACKUP" -and $PreviousIndex -ne $script:PrimaryIndex) {
+            $BackupMetricPending = $true
         }
 
         # Apply backup metric when necessary
