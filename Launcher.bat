@@ -22,13 +22,14 @@ echo [3] Open logs
 echo [0] Exit
 echo.
 
-choice /c 1230 /n /m "Select an option: "
+set "OPTION="
+set /p "OPTION=Select an option: "
 
-if errorlevel 255 goto menu
-if errorlevel 4 exit /b 0
-if errorlevel 3 goto logs
-if errorlevel 2 goto uninstall
-if errorlevel 1 goto install
+if "%OPTION%"=="1" goto install
+if "%OPTION%"=="2" goto uninstall
+if "%OPTION%"=="3" goto logs
+if "%OPTION%"=="0" exit /b 0
+
 goto menu
 
 :install

@@ -1203,6 +1203,47 @@ function Enter-MaintenanceMutex {
     }
 }
 
+function Start-LoadingAnimation {
+    param ([string]$Message)
+
+    if ([Console]::IsOutputRedirected -or $Host.Name -ne 'ConsoleHost') {
+        return $null
+    }
+
+    $Worker = [PowerShell]::Create()
+    try {
+        [void]$Worker.AddScript({
+            param ($Message)
+            $Dots = 0
+            while ($true) {
+                [Console]::Write("`r" + $Message + ('.' * $Dots) + (' ' * (3 - $Dots)))
+                $Dots = ($Dots + 1) % 4
+                Start-Sleep -Milliseconds 350
+            }
+        }).AddArgument($Message)
+        $Handle = $Worker.BeginInvoke()
+        return @{ Worker = $Worker; Handle = $Handle; Message = $Message }
+    }
+    catch {
+        $Worker.Dispose()
+        return $null
+    }
+}
+
+function Stop-LoadingAnimation {
+    param ($Animation)
+
+    if ($null -eq $Animation) { return }
+
+    try {
+        $Animation.Worker.Stop()
+    }
+    finally {
+        $Animation.Worker.Dispose()
+        [Console]::Write("`r" + (' ' * ($Animation.Message.Length + 3)) + "`r")
+    }
+}
+
 function Install-InternetFailover {
     $ErrorActionPreference = 'Stop'
 
@@ -1210,17 +1251,23 @@ function Install-InternetFailover {
         throw 'Run PowerShell as administrator under the Windows account that will use InternetFailover.'
     }
 
-    $ExistingTask = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
-    $CurrentGuid = Get-InstalledPrimaryAdapterGuid -Task $ExistingTask
-    
-    # Select the primary network adapter
-    $Candidates = @(Get-PrimaryAdapterCandidates)
-    if ($Candidates.Count -eq 0) {
-        throw "No physical network adapters found."
-    }
+    $Animation = Start-LoadingAnimation -Message "Detecting network adapters"
+    try {
+        $ExistingTask = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
+        $CurrentGuid = Get-InstalledPrimaryAdapterGuid -Task $ExistingTask
 
-    $Recommended = Get-RecommendedPrimaryAdapter `
-        -Candidates $Candidates
+        # Select the primary network adapter
+        $Candidates = @(Get-PrimaryAdapterCandidates)
+        if ($Candidates.Count -eq 0) {
+            throw "No physical network adapters found."
+        }
+
+        $Recommended = Get-RecommendedPrimaryAdapter `
+            -Candidates $Candidates
+    }
+    finally {
+        Stop-LoadingAnimation -Animation $Animation
+    }
 
     $SelectedAdapter = Select-PrimaryAdapter `
         -Candidates $Candidates `
