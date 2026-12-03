@@ -275,7 +275,9 @@ function Get-PrimaryAdapter {
 
 function Initialize-PrimaryAdapter {
 
-    $Adapter = Get-PrimaryAdapter
+    param (
+        $Adapter = (Get-PrimaryAdapter)
+    )
 
     if (-not $Adapter) {
         return $null
@@ -1721,6 +1723,18 @@ try {
 
             if ($Mode -eq "BACKUP") {
                 $BackupMetricPending = $true
+            }
+        }
+
+        # Refresh cached primary IPv4 address
+        $CurrentAdapter = Initialize-PrimaryAdapter -Adapter $Adapter
+
+        if ($CurrentAdapter) {
+            if ($script:PrimaryIP -ne $CurrentAdapter.IPv4) {
+                $PreviousIP = $script:PrimaryIP
+                $script:PrimaryIP = $CurrentAdapter.IPv4
+
+                Write-Log "Primary adapter IPv4 address changed: $PreviousIP -> $script:PrimaryIP" "INFO"
             }
         }
 
