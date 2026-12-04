@@ -16,7 +16,7 @@ $ScriptVersion = "1.6.0"
 
 # -------------------- CONFIGURATION ---------------------------
 
-$PrimaryMetric = 10
+$PrimaryMetric = 1
 $BackupMetric = 9999
 
 $TestHosts = @(
