@@ -12,7 +12,7 @@ param(
 
 # -------------------- SCRIPT INFORMATION ----------------------
 
-$ScriptVersion = "1.6.0"
+$ScriptVersion = "1.6.1"
 
 # -------------------- CONFIGURATION ---------------------------
 
@@ -1012,8 +1012,11 @@ function Initialize-ToastNotifier {
         throw "Failed to create Toast Notifier."
     }
 
-    if ($script:Notifier.Setting -ne "Enabled") {
-        throw "Toast notifications are unavailable: $($script:Notifier.Setting)"
+    $setting = $script:Notifier.Setting
+
+    # Allow the first notification when Windows has not initialized the notification setting yet.
+    if ($null -ne $setting -and $setting -ne "Enabled") {
+        throw "Toast notifications are unavailable: $setting"
     }
 
     # Initialization successful
