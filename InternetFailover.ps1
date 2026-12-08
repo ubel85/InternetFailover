@@ -407,11 +407,11 @@ $AppID = "InternetFailover"
 
 $ToastTitle = "InternetFailover v$ScriptVersion"
 
-$ToastGreenMessage1 = "Status: Internet Restored"
-$ToastGreenMessage2 = "Primary connection restored"
+$ToastGreenMessage1 = "Primary connection restored"
+$ToastGreenMessage2 = "Switched to PRIMARY mode"
 
-$ToastRedMessage1 = "Status: Internet Unavailable"
-$ToastRedMessage2 = "Switched to backup connection"
+$ToastRedMessage1 = "Primary connection unavailable"
+$ToastRedMessage2 = "Switched to BACKUP mode"
 
 # -------------------- REGISTRATION PATHS ----------------------
 
@@ -1333,8 +1333,8 @@ function Install-InternetFailover {
         Initialize-ToastNotifier
 
         Show-Toast -Type Yellow `
-            -Message1 "Status: Installation Successful" `
-            -Message2 "Monitoring started"
+            -Message1 "Installation successful" `
+            -Message2 "Monitoring task started"
     }
     catch {
         Write-Warning "Toast initialization failed: $($_.Exception.Message)"
@@ -1381,7 +1381,7 @@ function Uninstall-InternetFailover {
             if ((Test-Path -LiteralPath $ShortcutPath) -and (Test-Path -LiteralPath $YellowIconPath)) {
                 $script:IconYellowUri = ([System.Uri]::new($YellowIconPath)).AbsoluteUri
                 Initialize-ToastNotifier
-                Show-Toast -Type Yellow -Message1 'Status: Uninstallation Successful' -Message2 'Application removed'
+                Show-Toast -Type Yellow -Message1 'Uninstallation successful' -Message2 'Application removed'
                 Start-Sleep -Seconds 1
             }
         }
@@ -1425,7 +1425,7 @@ if ($Install -or $Uninstall) {
             if ((Test-Path -LiteralPath $ShortcutPath) -and (Test-Path -LiteralPath $RedIconPath)) {
                 $script:IconRedUri = ([System.Uri]::new($RedIconPath)).AbsoluteUri
                 Initialize-ToastNotifier
-                Show-Toast -Type Red -Message1 "Status: $Operation Failed" -Message2 $InstallationError
+                Show-Toast -Type Red -Message1 "$Operation failed" -Message2 $InstallationError
             }
         }
         catch {
@@ -1510,8 +1510,8 @@ try {
 
     if ($RegistrationPerformed -and $script:ToastAvailable) {
         Show-Toast -Type Yellow `
-            -Message1 "Status: Application Registered" `
-            -Message2 "Toast notifications enabled"
+            -Message1 "Notification setup complete" `
+            -Message2 "Toast notifications ready"
     }
 
     # -------------------- PRIMARY ADAPTER STARTUP -----------------
@@ -1633,7 +1633,7 @@ try {
         }
 
         if (Set-PrimaryMetric -Metric $RequiredMetric) {
-            Write-Log "Primary adapter metric changed: $CurrentMetric -> $RequiredMetric" "WARNING"
+            Write-Log "Primary adapter metric changed: $CurrentMetric -> $RequiredMetric" "INFO"
             break
         }
 
@@ -1715,7 +1715,7 @@ try {
 
                 if ($FailureCount -ge $FailureThreshold) {
 
-                    Write-Log "Primary connection lost: primary adapter or IPv4 unavailable." "ERROR"
+                    Write-Log "Primary connection unavailable: primary adapter or IPv4 unavailable." "WARNING"
 
                     Set-StatisticsMode -NewMode "BACKUP"
 
@@ -1763,7 +1763,7 @@ try {
 
         if ($AdapterWasUnavailable) {
 
-            Write-Log "Primary adapter restored. IP: $script:PrimaryIP | Index: $script:PrimaryIndex" "SUCCESS"
+            Write-Log "Primary adapter available. IP: $script:PrimaryIP | Index: $script:PrimaryIndex" "SUCCESS"
 
             $AdapterWasUnavailable = $false
 
@@ -1806,7 +1806,7 @@ try {
 
                 if ($FailureCount -ge $FailureThreshold) {
 
-                    Write-Log "Primary internet connection lost." "ERROR"
+                    Write-Log "Primary connection unavailable." "WARNING"
 
                     if (Set-PrimaryMetric -Metric $BackupMetric) {
 
@@ -1852,7 +1852,7 @@ try {
 
                         $BackupMetricPending = $false
 
-                        Write-Log "Primary internet connection restored." "SUCCESS"
+                        Write-Log "Primary connection restored." "SUCCESS"
 
                         Write-Log "Switched to PRIMARY mode. Primary adapter metric: $PrimaryMetric" "SUCCESS" -SaveStats
 
