@@ -1497,7 +1497,7 @@ try {
 
     $script:StartTime = Get-Date
 
-    Write-Log "InternetFailover v$ScriptVersion started." "SUCCESS" -SaveStats
+    Write-Log "InternetFailover v$ScriptVersion started. PID: $PID" "SUCCESS" -SaveStats
 
     # -------------------- INITIALIZE TOAST MODULE -----------------
 
