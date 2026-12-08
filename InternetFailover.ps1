@@ -1154,7 +1154,7 @@ function Register-FailoverTask {
 }
 
 function Enter-MaintenanceMutex {
-    param($OperationMutex, $ExistingTask)
+    param($OperationMutex, $ExistingTask, [ref]$LoadingAnimation)
     $Owned = $false
     try {
         try {
@@ -1173,6 +1173,11 @@ function Enter-MaintenanceMutex {
             }
 
             try {
+                if ($null -ne $LoadingAnimation) {
+                    $AnimationToStop = $LoadingAnimation.Value
+                    $LoadingAnimation.Value = $null
+                    Stop-LoadingAnimation -Animation $AnimationToStop
+                }
                 Write-Host 'Stopping InternetFailover monitoring...'
                 $null = $StopEvent.Set()
                 Write-Host 'Waiting for monitoring process to exit...'
@@ -1228,7 +1233,7 @@ function Start-LoadingAnimation {
             while ($true) {
                 [Console]::Write("`r" + $Message + ('.' * $Dots) + (' ' * (3 - $Dots)))
                 $Dots = ($Dots + 1) % 4
-                Start-Sleep -Milliseconds 350
+                Start-Sleep -Milliseconds 500
             }
         }).AddArgument($Message)
         $Handle = $Worker.BeginInvoke()
@@ -1347,12 +1352,19 @@ function Uninstall-InternetFailover {
         throw 'Run PowerShell as administrator under the Windows account that will use InternetFailover.'
     }
 
-    $ExistingTask = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
-    $CurrentGuid = Get-InstalledPrimaryAdapterGuid -Task $ExistingTask
-    $OperationMutex = New-Object System.Threading.Mutex($false, $MutexName)
+    $OperationMutex = $null
     $Owned = $false
+    $Animation = Start-LoadingAnimation -Message "Uninstalling InternetFailover"
     try {
-        $Owned = Enter-MaintenanceMutex -OperationMutex $OperationMutex -ExistingTask $ExistingTask
+        try {
+            $ExistingTask = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
+            $CurrentGuid = Get-InstalledPrimaryAdapterGuid -Task $ExistingTask
+            $OperationMutex = New-Object System.Threading.Mutex($false, $MutexName)
+            $Owned = Enter-MaintenanceMutex -OperationMutex $OperationMutex -ExistingTask $ExistingTask -LoadingAnimation ([ref]$Animation)
+        }
+        finally {
+            Stop-LoadingAnimation -Animation $Animation
+        }
         $LocalDirectory = Split-Path -Parent $AssetDirectory
         $HasInstallation = $ExistingTask -or (Test-Path -LiteralPath $InstallDirectory) -or (Test-Path -LiteralPath $LocalDirectory) -or (Test-Path -LiteralPath $ShortcutPath)
         if (-not $HasInstallation) {
@@ -1399,7 +1411,7 @@ function Uninstall-InternetFailover {
     }
     finally {
         if ($Owned) { $OperationMutex.ReleaseMutex() }
-        $OperationMutex.Dispose()
+        if ($null -ne $OperationMutex) { $OperationMutex.Dispose() }
     }
 }
 
