@@ -1649,6 +1649,9 @@ try {
     }
     else {
         Write-Log "Initial mode: BACKUP. Primary adapter metric: $RequiredMetric" "WARNING" -SaveStats
+
+        Show-Toast -Type Red `
+            -Message2 "Started in BACKUP mode"
     }
 
     # Initialize counters and state
