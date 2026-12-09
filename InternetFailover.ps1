@@ -12,7 +12,7 @@ param(
 
 # -------------------- SCRIPT INFORMATION ----------------------
 
-$ScriptVersion = "1.6.1"
+$ScriptVersion = "1.0.0"
 
 # -------------------- CONFIGURATION ---------------------------
 

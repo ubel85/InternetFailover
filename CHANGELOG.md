@@ -2,7 +2,7 @@
 
 All notable changes to InternetFailover will be documented in this file.
 
-## [1.0.0]
+## [1.0.0] - 2026-12-09
 
 Initial public release.
 
