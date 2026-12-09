@@ -1,7 +1,7 @@
 # ============================================================
 # InternetFailover
 # Primary: User-selected network adapter
-# Backup: USB Tethering
+# Backup: Any available alternative network connection
 # ============================================================
 
 param(
