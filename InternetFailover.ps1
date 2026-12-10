@@ -733,6 +733,172 @@ function Save-ToastIcon {
     return ([System.Uri]::new($Path)).AbsoluteUri
 }
 
+function Initialize-ToastResources {
+    param([switch]$Force)
+    $ErrorActionPreference = 'Stop'
+    # -------------------- COMPILE C# ------------------------------
+
+    if (-not ("InternetFailoverRegistration.ShortcutRegistration" -as [type])) {
+        Add-Type -TypeDefinition $RegistrationSource `
+            -Language CSharp -ErrorAction Stop
+    }
+
+    # -------------------- INITIALIZE APPLICATION ------------------
+
+    if ([string]::IsNullOrWhiteSpace($LogoBase64)) {
+        throw "Base64 is not specified for the application logo. Fill in LogoBase64."
+    }
+
+    # Initialize application logo before shortcut registration
+    $null = Save-ToastIcon `
+        -Base64 $LogoBase64 `
+        -FileName "logo-as.ico"
+
+    $RegistrationPerformed = Register-ToastApplication -Force:$Force
+
+    # -------------------- VALIDATE ICONS --------------------------
+
+    foreach ($Icon in @(
+            @{ Name = "Green"; Data = $IconGreenBase64 },
+            @{ Name = "Red"; Data = $IconRedBase64 },
+            @{ Name = "Yellow"; Data = $IconYellowBase64 }
+        )) {
+        if ([string]::IsNullOrWhiteSpace($Icon.Data)) {
+            throw "Base64 is not specified for the $($Icon.Name) icon. Fill in the corresponding variable."
+        }
+    }
+
+    # -------------------- INITIALIZE ICONS ------------------------
+
+    $script:IconGreenUri = Save-ToastIcon `
+        -Base64 $IconGreenBase64 `
+        -FileName "InternetFailover-Green.png"
+
+    $script:IconRedUri = Save-ToastIcon `
+        -Base64 $IconRedBase64 `
+        -FileName "InternetFailover-Red.png"
+
+    $script:IconYellowUri = Save-ToastIcon `
+        -Base64 $IconYellowBase64 `
+        -FileName "InternetFailover-Yellow.png"
+
+    return $RegistrationPerformed
+}
+
+function Initialize-ToastNotifier {
+    $ErrorActionPreference = 'Stop'
+    $script:ToastAvailable = $false
+    $script:Notifier = $null
+
+    [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+
+    [Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+
+    [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+
+    $script:Notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($AppID)
+
+    if ($null -eq $script:Notifier) {
+        throw "Failed to create Toast Notifier."
+    }
+
+    $setting = $script:Notifier.Setting
+
+    # Allow the first notification when Windows has not initialized the notification setting yet.
+    if ($null -ne $setting -and $setting -ne "Enabled") {
+        throw "Toast notifications are unavailable: $setting"
+    }
+
+    # Initialization successful
+    $script:ToastAvailable = $true
+}
+
+function Show-Toast {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet("Green", "Red", "Yellow")]
+        [string]$Type,
+
+        [string]$Title = $ToastTitle,
+
+        [string]$Message1,
+
+        [string]$Message2
+    )
+
+    if (-not $script:ToastAvailable) {
+        return
+    }
+
+    try {
+        switch ($Type) {
+            "Green" {
+                $IconUri = $IconGreenUri
+
+                if (-not $Message1) {
+                    $Message1 = $ToastGreenMessage1
+                }
+
+                if (-not $Message2) {
+                    $Message2 = $ToastGreenMessage2
+                }
+            }
+
+            "Red" {
+                $IconUri = $IconRedUri
+
+                if (-not $Message1) {
+                    $Message1 = $ToastRedMessage1
+                }
+
+                if (-not $Message2) {
+                    $Message2 = $ToastRedMessage2
+                }
+            }
+
+            "Yellow" {
+                $IconUri = $IconYellowUri
+
+                if (-not $Message1) {
+                    $Message1 = "Informational notification"
+                }
+            }
+        }
+
+        $SafeTitle = [System.Security.SecurityElement]::Escape($Title)
+        $SafeMessage1 = [System.Security.SecurityElement]::Escape($Message1)
+        $SafeMessage2 = [System.Security.SecurityElement]::Escape($Message2)
+
+        $Xml = @"
+<toast duration="long">
+    <visual>
+        <binding template="ToastGeneric">
+            <image placement="appLogoOverride" src="$IconUri"/>
+            <text>$SafeTitle</text>
+            <text>$SafeMessage1</text>
+            <text>$SafeMessage2</text>
+        </binding>
+    </visual>
+</toast>
+"@
+
+        $ToastXml = New-Object Windows.Data.Xml.Dom.XmlDocument
+        $ToastXml.LoadXml($Xml)
+
+        $Toast = [Windows.UI.Notifications.ToastNotification]::new($ToastXml)
+
+        $script:Notifier.Show($Toast)
+    }
+    catch {
+        if ($Install -or $Uninstall) {
+            Write-Warning "Toast notification failed: $($_.Exception.Message)"
+        }
+        else {
+            Write-Log "Toast notification failed: $($_.Exception.Message)" "WARNING"
+        }
+    }
+}
+
 # -------------------- PRIMARY ADAPTER SELECTION ---------------
 function Get-PrimaryAdapterCandidates {
     Get-NetAdapter |
@@ -948,172 +1114,6 @@ function Select-PrimaryAdapter {
 }
 
 # -------------------- INSTALLATION FUNCTIONS ------------------
-
-function Initialize-ToastResources {
-    param([switch]$Force)
-    $ErrorActionPreference = 'Stop'
-    # -------------------- COMPILE C# ------------------------------
-
-    if (-not ("InternetFailoverRegistration.ShortcutRegistration" -as [type])) {
-        Add-Type -TypeDefinition $RegistrationSource `
-            -Language CSharp -ErrorAction Stop
-    }
-
-    # -------------------- INITIALIZE APPLICATION ------------------
-
-    if ([string]::IsNullOrWhiteSpace($LogoBase64)) {
-        throw "Base64 is not specified for the application logo. Fill in LogoBase64."
-    }
-
-    # Initialize application logo before shortcut registration
-    $null = Save-ToastIcon `
-        -Base64 $LogoBase64 `
-        -FileName "logo-as.ico"
-
-    $RegistrationPerformed = Register-ToastApplication -Force:$Force
-
-    # -------------------- VALIDATE ICONS --------------------------
-
-    foreach ($Icon in @(
-            @{ Name = "Green"; Data = $IconGreenBase64 },
-            @{ Name = "Red"; Data = $IconRedBase64 },
-            @{ Name = "Yellow"; Data = $IconYellowBase64 }
-        )) {
-        if ([string]::IsNullOrWhiteSpace($Icon.Data)) {
-            throw "Base64 is not specified for the $($Icon.Name) icon. Fill in the corresponding variable."
-        }
-    }
-
-    # -------------------- INITIALIZE ICONS ------------------------
-
-    $script:IconGreenUri = Save-ToastIcon `
-        -Base64 $IconGreenBase64 `
-        -FileName "InternetFailover-Green.png"
-
-    $script:IconRedUri = Save-ToastIcon `
-        -Base64 $IconRedBase64 `
-        -FileName "InternetFailover-Red.png"
-
-    $script:IconYellowUri = Save-ToastIcon `
-        -Base64 $IconYellowBase64 `
-        -FileName "InternetFailover-Yellow.png"
-
-    return $RegistrationPerformed
-}
-
-function Initialize-ToastNotifier {
-    $ErrorActionPreference = 'Stop'
-    $script:ToastAvailable = $false
-    $script:Notifier = $null
-
-    [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
-
-    [Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
-
-    [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
-
-    $script:Notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($AppID)
-
-    if ($null -eq $script:Notifier) {
-        throw "Failed to create Toast Notifier."
-    }
-
-    $setting = $script:Notifier.Setting
-
-    # Allow the first notification when Windows has not initialized the notification setting yet.
-    if ($null -ne $setting -and $setting -ne "Enabled") {
-        throw "Toast notifications are unavailable: $setting"
-    }
-
-    # Initialization successful
-    $script:ToastAvailable = $true
-}
-
-function Show-Toast {
-    param(
-        [Parameter(Mandatory = $true)]
-        [ValidateSet("Green", "Red", "Yellow")]
-        [string]$Type,
-
-        [string]$Title = $ToastTitle,
-
-        [string]$Message1,
-
-        [string]$Message2
-    )
-
-    if (-not $script:ToastAvailable) {
-        return
-    }
-
-    try {
-        switch ($Type) {
-            "Green" {
-                $IconUri = $IconGreenUri
-
-                if (-not $Message1) {
-                    $Message1 = $ToastGreenMessage1
-                }
-
-                if (-not $Message2) {
-                    $Message2 = $ToastGreenMessage2
-                }
-            }
-
-            "Red" {
-                $IconUri = $IconRedUri
-
-                if (-not $Message1) {
-                    $Message1 = $ToastRedMessage1
-                }
-
-                if (-not $Message2) {
-                    $Message2 = $ToastRedMessage2
-                }
-            }
-
-            "Yellow" {
-                $IconUri = $IconYellowUri
-
-                if (-not $Message1) {
-                    $Message1 = "Informational notification"
-                }
-            }
-        }
-
-        $SafeTitle = [System.Security.SecurityElement]::Escape($Title)
-        $SafeMessage1 = [System.Security.SecurityElement]::Escape($Message1)
-        $SafeMessage2 = [System.Security.SecurityElement]::Escape($Message2)
-
-        $Xml = @"
-<toast duration="long">
-    <visual>
-        <binding template="ToastGeneric">
-            <image placement="appLogoOverride" src="$IconUri"/>
-            <text>$SafeTitle</text>
-            <text>$SafeMessage1</text>
-            <text>$SafeMessage2</text>
-        </binding>
-    </visual>
-</toast>
-"@
-
-        $ToastXml = New-Object Windows.Data.Xml.Dom.XmlDocument
-        $ToastXml.LoadXml($Xml)
-
-        $Toast = [Windows.UI.Notifications.ToastNotification]::new($ToastXml)
-
-        $script:Notifier.Show($Toast)
-    }
-    catch {
-        if ($Install -or $Uninstall) {
-            Write-Warning "Toast notification failed: $($_.Exception.Message)"
-        }
-        else {
-            Write-Log "Toast notification failed: $($_.Exception.Message)" "WARNING"
-        }
-    }
-}
 
 function Test-Administrator {
     $Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
