@@ -16,6 +16,11 @@ $ScriptVersion = "1.0.0"
 
 # -------------------- CONFIGURATION ---------------------------
 
+# Application
+$AppName = "InternetFailover"
+$AppID = "InternetFailover"
+
+# Network
 $PrimaryMetric = 1
 $BackupMetric = 9999
 
@@ -24,24 +29,37 @@ $TestHosts = @(
     "8.8.8.8"
 )
 
+# Monitoring
 $FailureThreshold = 3
 $SuccessThreshold = 2
 
 $PrimaryCheckInterval = 10
 $BackupCheckInterval = 60
-
 $AdapterRetryInterval = 5
 
 $PingTimeout = 1500
 
+# Process synchronization
 $MutexName = "Global\InternetFailoverMutex"
 $StopEventName = "Global\InternetFailoverStopEvent"
 
+# Installation
 $InstallDirectory = Join-Path $env:ProgramFiles "InternetFailover"
 $InstalledScript = Join-Path $InstallDirectory "InternetFailover.ps1"
 $TaskName = "InternetFailover"
+
+# Registration
+$StartMenu = Join-Path $env:APPDATA `
+    "Microsoft\Windows\Start Menu\Programs"
+
+$ShortcutPath = Join-Path $StartMenu "$AppName.lnk"
+$PowerShellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+
+# Assets
 $AssetDirectory = Join-Path $env:LOCALAPPDATA "InternetFailover\assets"
 $LogoPath = Join-Path $AssetDirectory "logo-as.ico"
+
+# Logging and statistics
 $DataDirectory = Join-Path $env:LOCALAPPDATA "InternetFailover\logs"
 $LogFile = Join-Path $DataDirectory "InternetFailover.log"
 $PreviousLogFile = Join-Path $DataDirectory "InternetFailover.prev.log"
@@ -49,6 +67,15 @@ $StatisticsFile = Join-Path $DataDirectory "InternetFailover.stats.txt"
 $PreviousStatisticsFile = Join-Path $DataDirectory "InternetFailover.prev.stats.txt"
 
 $StatisticsSaveInterval = 3600  # Seconds; 0 = disable periodic saving
+
+# Notifications
+$ToastTitle = "InternetFailover v$ScriptVersion"
+
+$ToastGreenMessage1 = "Primary connection restored"
+$ToastGreenMessage2 = "Switched to PRIMARY mode"
+
+$ToastRedMessage1 = "Primary connection unavailable"
+$ToastRedMessage2 = "Switched to BACKUP mode"
 
 # -------------------- ICON BASE64 -----------------------------
 
@@ -399,27 +426,6 @@ function Show-Metrics {
 }
 
 # -------------------- TOAST MODULE ----------------------------
-
-# -------------------- CONFIGURATION ---------------------------
-
-$AppName = "InternetFailover"
-$AppID = "InternetFailover"
-
-$ToastTitle = "InternetFailover v$ScriptVersion"
-
-$ToastGreenMessage1 = "Primary connection restored"
-$ToastGreenMessage2 = "Switched to PRIMARY mode"
-
-$ToastRedMessage1 = "Primary connection unavailable"
-$ToastRedMessage2 = "Switched to BACKUP mode"
-
-# -------------------- REGISTRATION PATHS ----------------------
-
-$StartMenu = Join-Path $env:APPDATA `
-    "Microsoft\Windows\Start Menu\Programs"
-
-$ShortcutPath = Join-Path $StartMenu "$AppName.lnk"
-$PowerShellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
 
 # -------------------- APP USER MODEL ID -----------------------
 
