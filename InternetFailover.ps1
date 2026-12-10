@@ -287,7 +287,9 @@ function Save-StatisticsIfDue {
     }
 }
 
-# -------------------- PRIMARY ADAPTER INITIALIZATION ----------
+# -------------------- NETWORK FUNCTIONS -----------------------
+
+# Primary adapter
 
 # Get adapter through .NET
 
@@ -359,7 +361,7 @@ function Initialize-PrimaryAdapter {
     }
 }
 
-# -------------------- INTERNET CHECK --------------------------
+# Internet connectivity
 
 function Test-PrimaryInternet {
 
@@ -387,7 +389,7 @@ function Test-PrimaryInternet {
     return $false
 }
 
-# -------------------- CHANGE PRIMARY ADAPTER METRIC -----------
+# Interface metrics
 
 function Set-PrimaryMetric {
     param(
@@ -411,8 +413,6 @@ function Set-PrimaryMetric {
         return $false
     }
 }
-
-# -------------------- SHOW NETWORK METRICS --------------------
 
 function Show-Metrics {
 
