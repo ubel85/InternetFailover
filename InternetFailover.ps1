@@ -129,10 +129,10 @@ function Initialize-Storage {
     try {
         [IO.Directory]::CreateDirectory($DataDirectory) | Out-Null
         # Rotate only after the mutex has been acquired.
-        if (Test-Path -LiteralPath $LogFile) {
+        if (Test-Path -LiteralPath $LogFile -ErrorAction Stop) {
             Move-Item -LiteralPath $LogFile -Destination $PreviousLogFile -Force -ErrorAction Stop
         }
-        if (Test-Path -LiteralPath $StatisticsFile) {
+        if (Test-Path -LiteralPath $StatisticsFile -ErrorAction Stop) {
             Move-Item -LiteralPath $StatisticsFile -Destination $PreviousStatisticsFile -Force -ErrorAction Stop
         }
 
@@ -942,7 +942,7 @@ function Show-Toast {
 </toast>
 "@
 
-        $ToastXml = New-Object Windows.Data.Xml.Dom.XmlDocument
+        $ToastXml = New-Object Windows.Data.Xml.Dom.XmlDocument -ErrorAction Stop
         $ToastXml.LoadXml($Xml)
 
         $Toast = [Windows.UI.Notifications.ToastNotification]::new($ToastXml)
