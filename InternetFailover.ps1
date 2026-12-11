@@ -1971,9 +1971,14 @@ try {
 
     # Initial mode detection
 
-    $CurrentMetric = Get-PrimaryMetric
+    try {
+        $CurrentMetric = Get-PrimaryMetric
 
-    Write-Log "Current primary adapter metric: $CurrentMetric"
+        Write-Log "Current primary adapter metric: $CurrentMetric"
+    }
+    catch {
+        Write-Log "Failed to read initial primary adapter metric: $($_.Exception.Message)" "WARNING"
+    }
 
     $Mode = Get-InitialMonitoringMode -MonitorStopEvent $MonitorStopEvent
 
