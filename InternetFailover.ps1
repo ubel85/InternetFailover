@@ -1244,16 +1244,25 @@ function Register-FailoverTask {
 
 # Process synchronization
 
+function Enter-Mutex {
+    param(
+        [System.Threading.Mutex]$Mutex,
+        [int]$Timeout = 0
+    )
+
+    try {
+        return $Mutex.WaitOne($Timeout)
+    }
+    catch [System.Threading.AbandonedMutexException] {
+        return $true
+    }
+}
+
 function Enter-MaintenanceMutex {
     param($OperationMutex, $ExistingTask, [ref]$LoadingAnimation)
     $Owned = $false
     try {
-        try {
-            $Owned = $OperationMutex.WaitOne(0)
-        }
-        catch [System.Threading.AbandonedMutexException] {
-            $Owned = $true
-        }
+        $Owned = Enter-Mutex -Mutex $OperationMutex
 
         if (-not $Owned) {
             try {
@@ -1272,12 +1281,7 @@ function Enter-MaintenanceMutex {
                 Write-Host 'Stopping InternetFailover monitoring...'
                 $null = $StopEvent.Set()
                 Write-Host 'Waiting for monitoring process to exit...'
-                try {
-                    $Owned = $OperationMutex.WaitOne(10000)
-                }
-                catch [System.Threading.AbandonedMutexException] {
-                    $Owned = $true
-                }
+                $Owned = Enter-Mutex -Mutex $OperationMutex -Timeout 10000
             }
             finally {
                 $StopEvent.Dispose()
@@ -1541,12 +1545,7 @@ try {
 
     # Acquire monitoring mutex
 
-    try {
-        $MutexOwned = $Mutex.WaitOne(0)
-    }
-    catch [System.Threading.AbandonedMutexException] {
-        $MutexOwned = $true
-    }
+    $MutexOwned = Enter-Mutex -Mutex $Mutex
 
     if (-not $MutexOwned) {
 
