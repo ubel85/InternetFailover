@@ -2097,6 +2097,8 @@ catch {
 
         Write-Host "Fatal error: $_" -ForegroundColor Red
     }
+
+    exit 1
 }
 
 # -------------------- CLEANUP ---------------------------------
