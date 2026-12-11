@@ -459,9 +459,9 @@ function Show-Metrics {
     }
 }
 
-# -------------------- TOAST MODULE ----------------------------
+# -------------------- TOAST NOTIFICATION FUNCTIONS ------------
 
-# -------------------- APP USER MODEL ID -----------------------
+# Application registration
 
 $RegistrationSource = @"
 using System;
@@ -617,8 +617,6 @@ public static class ShortcutRegistration
 }
 "@
 
-# -------------------- REGISTER APPLICATION --------------------
-
 function Register-ToastApplication {
     param([switch]$Force)
 
@@ -694,7 +692,7 @@ function Register-ToastApplication {
     }
 }
 
-# -------------------- ICON FUNCTION ---------------------------
+# Notification resources
 
 function Save-ToastIcon {
     param(
@@ -770,14 +768,14 @@ function Save-ToastIcon {
 function Initialize-ToastResources {
     param([switch]$Force)
     $ErrorActionPreference = 'Stop'
-    # -------------------- COMPILE C# ------------------------------
+    # Compile C# registration code
 
     if (-not ("InternetFailoverRegistration.ShortcutRegistration" -as [type])) {
         Add-Type -TypeDefinition $RegistrationSource `
             -Language CSharp -ErrorAction Stop
     }
 
-    # -------------------- INITIALIZE APPLICATION ------------------
+    # Application initialization
 
     if ([string]::IsNullOrWhiteSpace($LogoBase64)) {
         throw "Base64 is not specified for the application logo. Fill in LogoBase64."
@@ -790,7 +788,7 @@ function Initialize-ToastResources {
 
     $RegistrationPerformed = Register-ToastApplication -Force:$Force
 
-    # -------------------- VALIDATE ICONS --------------------------
+    # Icon validation
 
     foreach ($Icon in @(
             @{ Name = "Green"; Data = $IconGreenBase64 },
@@ -802,7 +800,7 @@ function Initialize-ToastResources {
         }
     }
 
-    # -------------------- INITIALIZE ICONS ------------------------
+    # Icon initialization
 
     $script:IconGreenUri = Save-ToastIcon `
         -Base64 $IconGreenBase64 `
@@ -818,6 +816,8 @@ function Initialize-ToastResources {
 
     return $RegistrationPerformed
 }
+
+# Notification delivery
 
 function Initialize-ToastNotifier {
     $ErrorActionPreference = 'Stop'
