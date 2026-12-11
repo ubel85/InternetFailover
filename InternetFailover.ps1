@@ -1561,6 +1561,57 @@ function Wait-PrimaryAdapter {
     return $PrimaryAdapter
 }
 
+function Get-InitialMonitoringMode {
+    param(
+        [System.Threading.EventWaitHandle]$MonitorStopEvent
+    )
+
+    $FailureCount = 0
+    $SuccessCount = 0
+    $Mode = $null
+
+    while (-not $Mode) {
+        if ($MonitorStopEvent.WaitOne(0)) { return $null }
+
+        # Refresh adapter parameters if available
+        $PrimaryAdapter = Initialize-PrimaryAdapter
+
+        if ($PrimaryAdapter) {
+            Update-PrimaryAdapterCache -Adapter $PrimaryAdapter
+
+            $PrimaryAvailable = Test-PrimaryInternet
+        }
+        else {
+            $PrimaryAvailable = $false
+        }
+
+        if ($PrimaryAvailable) {
+            $SuccessCount++
+            $FailureCount = 0
+
+            if ($SuccessCount -ge $SuccessThreshold) {
+                $Mode = "PRIMARY"
+            }
+        }
+        else {
+            $FailureCount++
+            $SuccessCount = 0
+
+            if ($FailureCount -ge $FailureThreshold) {
+                $Mode = "BACKUP"
+            }
+        }
+
+        if (-not $Mode) {
+            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($PrimaryCheckInterval))) {
+                return $null
+            }
+        }
+    }
+
+    return $Mode
+}
+
 function Switch-MonitoringMode {
     param(
         [ValidateSet("PRIMARY", "BACKUP")]
@@ -1683,47 +1734,15 @@ try {
 
     Write-Log "Current primary adapter metric: $CurrentMetric"
 
-    $FailureCount = 0
-    $SuccessCount = 0
-    $Mode = $null
+    $Mode = Get-InitialMonitoringMode -MonitorStopEvent $MonitorStopEvent
 
-    while (-not $Mode) {
-        if ($MonitorStopEvent.WaitOne(0)) { return }
+    if (-not $Mode) { return }
 
-        # Refresh adapter parameters if available
-        $PrimaryAdapter = Initialize-PrimaryAdapter
-
-        if ($PrimaryAdapter) {
-            Update-PrimaryAdapterCache -Adapter $PrimaryAdapter
-
-            $PrimaryAvailable = Test-PrimaryInternet
-        }
-        else {
-            $PrimaryAvailable = $false
-        }
-
-        if ($PrimaryAvailable) {
-            $SuccessCount++
-            $FailureCount = 0
-
-            if ($SuccessCount -ge $SuccessThreshold) {
-                $Mode = "PRIMARY"
-                $RequiredMetric = $PrimaryMetric
-            }
-        }
-        else {
-            $FailureCount++
-            $SuccessCount = 0
-
-            if ($FailureCount -ge $FailureThreshold) {
-                $Mode = "BACKUP"
-                $RequiredMetric = $BackupMetric
-            }
-        }
-
-        if (-not $Mode) {
-            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($PrimaryCheckInterval))) { return }
-        }
+    $RequiredMetric = if ($Mode -eq "PRIMARY") {
+        $PrimaryMetric
+    }
+    else {
+        $BackupMetric
     }
 
     # Initial metric application
