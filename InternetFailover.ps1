@@ -123,7 +123,29 @@ $script:PingRequestCount = 0
 # Statistics persistence
 $script:LastStatisticsSave = $null
 
-# -------------------- LOGGING ---------------------------------
+# -------------------- STORAGE FUNCTIONS -----------------------
+
+function Initialize-Storage {
+    try {
+        [IO.Directory]::CreateDirectory($DataDirectory) | Out-Null
+        # Rotate only after the mutex has been acquired.
+        if (Test-Path -LiteralPath $LogFile) {
+            Move-Item -LiteralPath $LogFile -Destination $PreviousLogFile -Force -ErrorAction Stop
+        }
+        if (Test-Path -LiteralPath $StatisticsFile) {
+            Move-Item -LiteralPath $StatisticsFile -Destination $PreviousStatisticsFile -Force -ErrorAction Stop
+        }
+
+        Set-Content -LiteralPath $LogFile -Value "" -Encoding UTF8 -ErrorAction Stop
+        return $true
+    }
+    catch {
+        Write-Host "Log initialization failed: $_" -ForegroundColor Red
+        return $false
+    }
+}
+
+# -------------------- LOGGING FUNCTIONS -----------------------
 
 function Write-Log {
     param(
@@ -170,27 +192,9 @@ function Write-Log {
     }
 }
 
-function Initialize-Storage {
-    try {
-        [IO.Directory]::CreateDirectory($DataDirectory) | Out-Null
-        # Rotate only after the mutex has been acquired.
-        if (Test-Path -LiteralPath $LogFile) {
-            Move-Item -LiteralPath $LogFile -Destination $PreviousLogFile -Force -ErrorAction Stop
-        }
-        if (Test-Path -LiteralPath $StatisticsFile) {
-            Move-Item -LiteralPath $StatisticsFile -Destination $PreviousStatisticsFile -Force -ErrorAction Stop
-        }
-
-        Set-Content -LiteralPath $LogFile -Value "" -Encoding UTF8 -ErrorAction Stop
-        return $true
-    }
-    catch {
-        Write-Host "Log initialization failed: $_" -ForegroundColor Red
-        return $false
-    }
-}
-
 # -------------------- STATISTICS FUNCTIONS --------------------
+
+# Duration formatting
 
 function Format-Duration {
     param(
@@ -201,9 +205,11 @@ function Format-Duration {
 
     return "{0:00}:{1:00}:{2:00}" -f `
         $Hours,
-    $Duration.Minutes,
-    $Duration.Seconds
+        $Duration.Minutes,
+        $Duration.Seconds
 }
+
+# State management
 
 function Update-StatisticsTime {
     param(
@@ -230,15 +236,17 @@ function Set-StatisticsMode {
 
     Update-StatisticsTime
 
-    if ($NewMode -eq "BACKUP") {
-        $script:BackupSwitchCount++
-    }
-    elseif ($NewMode -eq "PRIMARY") {
+    if ($NewMode -eq "PRIMARY") {
         $script:PrimarySwitchCount++
+    }
+    elseif ($NewMode -eq "BACKUP") {
+        $script:BackupSwitchCount++
     }
 
     $script:CurrentMode = $NewMode
 }
+
+# Statistics persistence
 
 function Save-Statistics {
     if (-not $script:StartTime) { return }
@@ -259,7 +267,7 @@ function Save-Statistics {
         $BackupPercent = 100 - $PrimaryPercent
     }
 
-    $Switches = $script:BackupSwitchCount + $script:PrimarySwitchCount
+    $Switches = $script:PrimarySwitchCount + $script:BackupSwitchCount
     $Lines = @(
         "SessionStart=$($script:StartTime.ToString('dd.MM.yyyy HH:mm:ss'))"
         "TotalRuntime=$(Format-Duration ($Now - $script:StartTime))"
