@@ -1206,9 +1206,22 @@ function Stop-LoadingAnimation {
     try {
         $Animation.Worker.Stop()
     }
-    finally {
+    catch {
+        # Animation shutdown is non-critical.
+    }
+
+    try {
         $Animation.Worker.Dispose()
+    }
+    catch {
+        # Animation cleanup is non-critical.
+    }
+
+    try {
         [Console]::Write("`r" + (' ' * ($Animation.Message.Length + 3)) + "`r")
+    }
+    catch {
+        # Console cleanup is non-critical.
     }
 }
 
