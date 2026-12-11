@@ -1733,6 +1733,41 @@ function Handle-UnavailablePrimaryAdapter {
     }
 }
 
+function Update-PrimaryAdapterState {
+    param(
+        $CurrentAdapter
+    )
+
+    $PreviousIP = $script:PrimaryIP
+    $PreviousIndex = $script:PrimaryIndex
+
+    Update-PrimaryAdapterCache -Adapter $CurrentAdapter
+
+    if ($PreviousIP -ne $script:PrimaryIP) {
+
+        if (-not $PreviousIP) {
+            $PreviousIP = "unavailable"
+        }
+
+        Write-Log "Primary adapter IPv4 address changed: $PreviousIP -> $script:PrimaryIP" "INFO"
+    }
+
+    if ($script:AdapterWasUnavailable) {
+
+        Write-Log "Primary adapter available. IP: $script:PrimaryIP | Index: $script:PrimaryIndex" "SUCCESS"
+
+        $script:AdapterWasUnavailable = $false
+
+        if ($script:Mode -eq "BACKUP") {
+            $script:BackupMetricPending = $true
+        }
+    }
+
+    if ($script:Mode -eq "BACKUP" -and $PreviousIndex -ne $script:PrimaryIndex) {
+        $script:BackupMetricPending = $true
+    }
+}
+
 # -------------------- PARAMETER DISPATCH ----------------------
 
 if ($Install -and $Uninstall) {
@@ -1907,34 +1942,7 @@ try {
 
         # Adapter state update
 
-        $PreviousIP = $script:PrimaryIP
-        $PreviousIndex = $script:PrimaryIndex
-
-        Update-PrimaryAdapterCache -Adapter $CurrentAdapter
-
-        if ($PreviousIP -ne $script:PrimaryIP) {
-
-            if (-not $PreviousIP) {
-                $PreviousIP = "unavailable"
-            }
-
-            Write-Log "Primary adapter IPv4 address changed: $PreviousIP -> $script:PrimaryIP" "INFO"
-        }
-
-        if ($AdapterWasUnavailable) {
-
-            Write-Log "Primary adapter available. IP: $script:PrimaryIP | Index: $script:PrimaryIndex" "SUCCESS"
-
-            $AdapterWasUnavailable = $false
-
-            if ($Mode -eq "BACKUP") {
-                $BackupMetricPending = $true
-            }
-        }
-
-        if ($Mode -eq "BACKUP" -and $PreviousIndex -ne $script:PrimaryIndex) {
-            $BackupMetricPending = $true
-        }
+        Update-PrimaryAdapterState -CurrentAdapter $CurrentAdapter
 
         # Pending backup metric
 
