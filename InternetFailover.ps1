@@ -1132,13 +1132,60 @@ function Select-PrimaryAdapter {
     }
 }
 
-# -------------------- INSTALLATION FUNCTIONS ------------------
+# -------------------- CONSOLE UI FUNCTIONS --------------------
+
+function Start-LoadingAnimation {
+    param ([string]$Message)
+
+    if ([Console]::IsOutputRedirected -or $Host.Name -ne 'ConsoleHost') {
+        return $null
+    }
+
+    $Worker = [PowerShell]::Create()
+    try {
+        [void]$Worker.AddScript({
+            param ($Message)
+            $Dots = 0
+            while ($true) {
+                [Console]::Write("`r" + $Message + ('.' * $Dots) + (' ' * (3 - $Dots)))
+                $Dots = ($Dots + 1) % 4
+                Start-Sleep -Milliseconds 500
+            }
+        }).AddArgument($Message)
+        $Handle = $Worker.BeginInvoke()
+        return @{ Worker = $Worker; Handle = $Handle; Message = $Message }
+    }
+    catch {
+        $Worker.Dispose()
+        return $null
+    }
+}
+
+function Stop-LoadingAnimation {
+    param ($Animation)
+
+    if ($null -eq $Animation) { return }
+
+    try {
+        $Animation.Worker.Stop()
+    }
+    finally {
+        $Animation.Worker.Dispose()
+        [Console]::Write("`r" + (' ' * ($Animation.Message.Length + 3)) + "`r")
+    }
+}
+
+# -------------------- MAINTENANCE FUNCTIONS -------------------
+
+# Administrator privileges
 
 function Test-Administrator {
     $Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $Principal = New-Object Security.Principal.WindowsPrincipal($Identity)
     return $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
+
+# Scheduled task management
 
 function Get-InstalledPrimaryAdapterGuid {
     param(
@@ -1177,6 +1224,8 @@ function Register-FailoverTask {
     $Settings = New-ScheduledTaskSettingsSet -MultipleInstances IgnoreNew -ExecutionTimeLimit ([TimeSpan]::Zero) -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries
     Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Description 'InternetFailover network monitoring' -Force -ErrorAction Stop | Out-Null
 }
+
+# Process synchronization
 
 function Enter-MaintenanceMutex {
     param($OperationMutex, $ExistingTask, [ref]$LoadingAnimation)
@@ -1243,46 +1292,7 @@ function Enter-MaintenanceMutex {
     }
 }
 
-function Start-LoadingAnimation {
-    param ([string]$Message)
-
-    if ([Console]::IsOutputRedirected -or $Host.Name -ne 'ConsoleHost') {
-        return $null
-    }
-
-    $Worker = [PowerShell]::Create()
-    try {
-        [void]$Worker.AddScript({
-            param ($Message)
-            $Dots = 0
-            while ($true) {
-                [Console]::Write("`r" + $Message + ('.' * $Dots) + (' ' * (3 - $Dots)))
-                $Dots = ($Dots + 1) % 4
-                Start-Sleep -Milliseconds 500
-            }
-        }).AddArgument($Message)
-        $Handle = $Worker.BeginInvoke()
-        return @{ Worker = $Worker; Handle = $Handle; Message = $Message }
-    }
-    catch {
-        $Worker.Dispose()
-        return $null
-    }
-}
-
-function Stop-LoadingAnimation {
-    param ($Animation)
-
-    if ($null -eq $Animation) { return }
-
-    try {
-        $Animation.Worker.Stop()
-    }
-    finally {
-        $Animation.Worker.Dispose()
-        [Console]::Write("`r" + (' ' * ($Animation.Message.Length + 3)) + "`r")
-    }
-}
+# Installation and uninstallation
 
 function Install-InternetFailover {
     $ErrorActionPreference = 'Stop'
