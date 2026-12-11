@@ -140,7 +140,7 @@ function Initialize-Storage {
         return $true
     }
     catch {
-        Write-Host "Log initialization failed: $_" -ForegroundColor Red
+        Write-Host "Log initialization failed: $($_.Exception.Message)" -ForegroundColor Red
         return $false
     }
 }
@@ -188,7 +188,7 @@ function Write-Log {
         }
     }
     catch {
-        Write-Host "Cannot write to log file: $_" -ForegroundColor Red
+        Write-Host "Cannot write to log file: $($_.Exception.Message)" -ForegroundColor Red
     }
 }
 
@@ -283,7 +283,7 @@ function Save-Statistics {
         $script:LastStatisticsSave = $Now
     }
     catch {
-        Write-Host "Cannot write statistics file: $_" -ForegroundColor Red
+        Write-Host "Cannot write statistics file: $($_.Exception.Message)" -ForegroundColor Red
     }
 }
 
@@ -434,7 +434,7 @@ function Set-PrimaryMetric {
     catch {
         $script:ErrorCount++
 
-        Write-Log "Failed to change primary adapter metric to $Metric. Error: $_" "ERROR" -SaveStats
+        Write-Log "Failed to change primary adapter metric to $Metric. Error: $($_.Exception.Message)" "ERROR" -SaveStats
         return $false
     }
 }
@@ -1672,7 +1672,7 @@ function Set-InitialPrimaryMetric {
         }
         catch {
             $script:ErrorCount++
-            Write-Log "Failed to read primary adapter metric: $_" "ERROR" -SaveStats
+            Write-Log "Failed to read primary adapter metric: $($_.Exception.Message)" "ERROR" -SaveStats
             if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return $false }
             continue
         }
@@ -2091,11 +2091,11 @@ catch {
 
     if ($LogInitialized) {
 
-        Write-Log "Fatal error: $_" "ERROR" -SaveStats
+        Write-Log "Fatal error: $($_.Exception.Message)" "ERROR" -SaveStats
     }
     else {
 
-        Write-Host "Fatal error: $_" -ForegroundColor Red
+        Write-Host "Fatal error: $($_.Exception.Message)" -ForegroundColor Red
     }
 
     exit 1
