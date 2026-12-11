@@ -422,6 +422,26 @@ function Set-PrimaryMetric {
     }
 }
 
+function Restore-AdapterMetric {
+    param(
+        [Parameter(Mandatory = $true)]
+        [guid]$AdapterGuid
+    )
+
+    $Adapter = Get-AdapterByGuid -AdapterGuid $AdapterGuid
+
+    if ($null -eq $Adapter) {
+        Write-Warning "Primary adapter not found (GUID: $AdapterGuid). Network metric could not be restored."
+        return
+    }
+
+    Set-NetIPInterface `
+        -InterfaceIndex $Adapter.InterfaceIndex `
+        -AddressFamily IPv4 `
+        -AutomaticMetric Enabled `
+        -ErrorAction Stop
+}
+
 function Show-Metrics {
 
     $Interfaces = Get-NetIPInterface `
@@ -914,6 +934,9 @@ function Show-Toast {
 }
 
 # -------------------- PRIMARY ADAPTER SELECTION ---------------
+
+# Adapter discovery
+
 function Get-PrimaryAdapterCandidates {
     Get-NetAdapter |
         Where-Object { $_.HardwareInterface -eq $true }
@@ -932,25 +955,31 @@ function Get-AdapterByGuid {
         Select-Object -First 1
 }
 
-function Restore-AdapterMetric {
-    param(
-        [Parameter(Mandatory = $true)]
-        [guid]$AdapterGuid
+function Get-AdapterConnectionDetails {
+    param (
+        $Adapter
     )
 
-    $Adapter = Get-AdapterByGuid -AdapterGuid $AdapterGuid
-
-    if ($null -eq $Adapter) {
-        Write-Warning "Primary adapter not found (GUID: $AdapterGuid). Network metric could not be restored."
-        return
+    if ($Adapter.Status -ne 'Up') {
+        return $Adapter.Status
     }
 
-    Set-NetIPInterface `
-        -InterfaceIndex $Adapter.InterfaceIndex `
-        -AddressFamily IPv4 `
-        -AutomaticMetric Enabled `
-        -ErrorAction Stop
+    $addresses = @(
+        Get-NetIPAddress `
+            -InterfaceIndex $Adapter.InterfaceIndex `
+            -AddressFamily IPv4 `
+            -ErrorAction SilentlyContinue |
+            Select-Object -ExpandProperty IPAddress
+    )
+
+    if ($addresses.Count -gt 0) {
+        return ($addresses -join ', ')
+    }
+
+    return "No IPv4 address"
 }
+
+# Adapter selection
 
 function Get-RecommendedPrimaryAdapter {
     param (
@@ -1012,30 +1041,6 @@ function Get-RecommendedPrimaryAdapter {
     }
 
     return $null
-}
-
-function Get-AdapterConnectionDetails {
-    param (
-        $Adapter
-    )
-
-    if ($Adapter.Status -ne 'Up') {
-        return $Adapter.Status
-    }
-
-    $addresses = @(
-        Get-NetIPAddress `
-            -InterfaceIndex $Adapter.InterfaceIndex `
-            -AddressFamily IPv4 `
-            -ErrorAction SilentlyContinue |
-            Select-Object -ExpandProperty IPAddress
-    )
-
-    if ($addresses.Count -gt 0) {
-        return ($addresses -join ', ')
-    }
-
-    return "No IPv4 address"
 }
 
 function Select-PrimaryAdapter {
