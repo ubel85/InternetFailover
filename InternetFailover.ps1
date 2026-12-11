@@ -336,27 +336,26 @@ function Initialize-PrimaryAdapter {
         }
 
         $IPv4Address = $IPProperties.UnicastAddresses |
-        Where-Object {
-            $_.Address.AddressFamily -eq
-            [System.Net.Sockets.AddressFamily]::InterNetwork -and
-            $_.Address.IPAddressToString -notlike "169.254.*" -and
-            $_.Address.IPAddressToString -ne "127.0.0.1"
-        } |
-        Select-Object -First 1
+            Where-Object {
+                $_.Address.AddressFamily -eq
+                [System.Net.Sockets.AddressFamily]::InterNetwork -and
+                $_.Address.IPAddressToString -notlike "169.254.*" -and
+                $_.Address.IPAddressToString -ne "127.0.0.1"
+            } |
+            Select-Object -First 1
 
         return [PSCustomObject]@{
             Name           = $Adapter.Name
-            InterfaceGuid = [guid]$Adapter.Id
+            InterfaceGuid  = [guid]$Adapter.Id
             Description    = $Adapter.Description
             Status         = $Adapter.OperationalStatus
             InterfaceIndex = $IPv4Properties.Index
-            IPv4 = if ($IPv4Address) {
+            IPv4           = if ($IPv4Address) {
                 $IPv4Address.Address.IPAddressToString
             } else {
                 $null
             }
-
-            PrefixLength = if ($IPv4Address) {
+            PrefixLength   = if ($IPv4Address) {
                 $IPv4Address.PrefixLength
             } else {
                 $null
