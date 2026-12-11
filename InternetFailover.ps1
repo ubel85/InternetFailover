@@ -368,6 +368,15 @@ function Initialize-PrimaryAdapter {
     }
 }
 
+function Update-PrimaryAdapterCache {
+    param(
+        $Adapter
+    )
+
+    $script:PrimaryIP = $Adapter.IPv4
+    $script:PrimaryIndex = $Adapter.InterfaceIndex
+}
+
 # Internet connectivity
 
 function Test-PrimaryInternet {
@@ -1592,8 +1601,7 @@ try {
         }
     }
 
-    $script:PrimaryIP = $PrimaryAdapter.IPv4
-    $script:PrimaryIndex = $PrimaryAdapter.InterfaceIndex
+    Update-PrimaryAdapterCache -Adapter $PrimaryAdapter
 
     Write-Log "Primary adapter initialized. Name: $($PrimaryAdapter.Name) | GUID: $PrimaryAdapterGuid | IP: $script:PrimaryIP | Index: $script:PrimaryIndex" "SUCCESS"
 
@@ -1616,8 +1624,8 @@ try {
         $PrimaryAdapter = Initialize-PrimaryAdapter
 
         if ($PrimaryAdapter) {
-            $script:PrimaryIP = $PrimaryAdapter.IPv4
-            $script:PrimaryIndex = $PrimaryAdapter.InterfaceIndex
+            Update-PrimaryAdapterCache -Adapter $PrimaryAdapter
+
             $PrimaryAvailable = Test-PrimaryInternet
         }
         else {
@@ -1661,8 +1669,7 @@ try {
             continue
         }
 
-        $script:PrimaryIP = $PrimaryAdapter.IPv4
-        $script:PrimaryIndex = $PrimaryAdapter.InterfaceIndex
+        Update-PrimaryAdapterCache -Adapter $PrimaryAdapter
 
         try {
             $CurrentMetric = Get-PrimaryMetric
@@ -1800,8 +1807,7 @@ try {
         $PreviousIP = $script:PrimaryIP
         $PreviousIndex = $script:PrimaryIndex
 
-        $script:PrimaryIP = $CurrentAdapter.IPv4
-        $script:PrimaryIndex = $CurrentAdapter.InterfaceIndex
+        Update-PrimaryAdapterCache -Adapter $CurrentAdapter
 
         if ($PreviousIP -ne $script:PrimaryIP) {
 
