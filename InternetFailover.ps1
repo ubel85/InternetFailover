@@ -398,6 +398,15 @@ function Test-PrimaryInternet {
 
 # Interface metrics
 
+function Get-PrimaryMetric {
+    return (
+        Get-NetIPInterface `
+            -InterfaceIndex $script:PrimaryIndex `
+            -AddressFamily IPv4 `
+            -ErrorAction Stop
+    ).InterfaceMetric
+}
+
 function Set-PrimaryMetric {
     param(
         [int]$Metric
@@ -1592,12 +1601,7 @@ try {
 
     # Initial mode detection
 
-    $CurrentMetric = (
-        Get-NetIPInterface `
-            -InterfaceIndex $script:PrimaryIndex `
-            -AddressFamily IPv4 `
-            -ErrorAction Stop
-    ).InterfaceMetric
+    $CurrentMetric = Get-PrimaryMetric
 
     Write-Log "Current primary adapter metric: $CurrentMetric"
 
@@ -1661,12 +1665,7 @@ try {
         $script:PrimaryIndex = $PrimaryAdapter.InterfaceIndex
 
         try {
-            $CurrentMetric = (
-                Get-NetIPInterface `
-                    -InterfaceIndex $script:PrimaryIndex `
-                    -AddressFamily IPv4 `
-                    -ErrorAction Stop
-            ).InterfaceMetric
+            $CurrentMetric = Get-PrimaryMetric
         }
         catch {
             $script:ErrorCount++
