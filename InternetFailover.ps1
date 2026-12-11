@@ -1768,6 +1768,39 @@ function Update-PrimaryAdapterState {
     }
 }
 
+function Invoke-PrimaryMode {
+    param(
+        [bool]$PrimaryAvailable
+    )
+
+    if ($PrimaryAvailable) {
+
+        $script:FailureCount = 0
+    }
+    else {
+
+        $script:FailureCount++
+
+        if ($script:FailureCount -ge $FailureThreshold) {
+
+            Write-Log "Primary connection unavailable." "WARNING"
+
+            if (Set-PrimaryMetric -Metric $BackupMetric) {
+
+                Switch-MonitoringMode -NewMode "BACKUP"
+
+                Write-Log "Switched to BACKUP mode. Primary adapter metric: $BackupMetric" "SUCCESS" -SaveStats
+
+                Show-Toast -Type Red
+            }
+            else {
+
+                $script:FailureCount = 0
+            }
+        }
+    }
+}
+
 # -------------------- PARAMETER DISPATCH ----------------------
 
 if ($Install -and $Uninstall) {
@@ -1964,32 +1997,7 @@ try {
 
         if ($Mode -eq "PRIMARY") {
 
-            if ($PrimaryAvailable) {
-
-                $FailureCount = 0
-            }
-            else {
-
-                $FailureCount++
-
-                if ($FailureCount -ge $FailureThreshold) {
-
-                    Write-Log "Primary connection unavailable." "WARNING"
-
-                    if (Set-PrimaryMetric -Metric $BackupMetric) {
-
-                        Switch-MonitoringMode -NewMode "BACKUP"
-
-                        Write-Log "Switched to BACKUP mode. Primary adapter metric: $BackupMetric" "SUCCESS" -SaveStats
-
-                        Show-Toast -Type Red
-                    }
-                    else {
-
-                        $FailureCount = 0
-                    }
-                }
-            }
+            Invoke-PrimaryMode -PrimaryAvailable $PrimaryAvailable
         }
 
         # BACKUP mode
