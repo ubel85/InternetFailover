@@ -1424,7 +1424,17 @@ function Install-InternetFailover {
             Copy-Item -LiteralPath $PSCommandPath -Destination $InstalledScript -Force -ErrorAction Stop
         }
 
-        $RegistrationPerformed = Initialize-ToastResources -Force
+        $RegistrationPerformed = $false
+        $ToastResourcesReady = $false
+
+        try {
+            $RegistrationPerformed = Initialize-ToastResources -Force
+            $ToastResourcesReady = $true
+        }
+        catch {
+            Write-Warning "Toast resource initialization failed: $($_.Exception.Message)"
+        }
+
         Register-FailoverTask -AdapterGuid $SelectedGuid
     }
     finally {
@@ -1436,19 +1446,21 @@ function Install-InternetFailover {
 
     Write-Host "InternetFailover v$ScriptVersion installed. Monitoring task started." -ForegroundColor Green
 
-    try {
-        if ($RegistrationPerformed) {
-            Start-Sleep -Seconds 5
+    if ($ToastResourcesReady) {
+        try {
+            if ($RegistrationPerformed) {
+                Start-Sleep -Seconds 5
+            }
+
+            Initialize-ToastNotifier
+
+            Show-Toast -Type Yellow `
+                -Message1 "Installation successful" `
+                -Message2 "Monitoring task started"
         }
-
-        Initialize-ToastNotifier
-
-        Show-Toast -Type Yellow `
-            -Message1 "Installation successful" `
-            -Message2 "Monitoring task started"
-    }
-    catch {
-        Write-Warning "Toast initialization failed: $($_.Exception.Message)"
+        catch {
+            Write-Warning "Toast initialization failed: $($_.Exception.Message)"
+        }
     }
 }
 
