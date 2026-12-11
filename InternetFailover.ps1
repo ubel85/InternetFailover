@@ -1671,6 +1671,68 @@ function Switch-MonitoringMode {
     $script:BackupMetricPending = $MetricPending
 }
 
+function Handle-UnavailablePrimaryAdapter {
+    param(
+        $Adapter,
+        $CurrentAdapter
+    )
+
+    if (-not $script:AdapterWasUnavailable) {
+
+        if (-not $Adapter) {
+            Write-Log "Primary adapter is unavailable." "WARNING"
+        }
+        else {
+            Write-Log "Primary adapter has no usable IPv4 address." "WARNING"
+        }
+
+        if ($script:PrimaryIP) {
+            Write-Log "Primary adapter IPv4 address changed: $script:PrimaryIP -> unavailable" "INFO"
+        }
+
+        $script:AdapterWasUnavailable = $true
+    }
+
+    $PreviousIndex = $script:PrimaryIndex
+    $script:PrimaryIP = $null
+    $script:PrimaryIndex = if ($CurrentAdapter) {
+        $CurrentAdapter.InterfaceIndex
+    } else {
+        $null
+    }
+
+    if ($script:Mode -eq "BACKUP" -and $PreviousIndex -ne $script:PrimaryIndex) {
+        $script:BackupMetricPending = $true
+    }
+    $script:SuccessCount = 0
+
+    if ($script:Mode -eq "PRIMARY") {
+
+        $script:FailureCount++
+
+        if ($script:FailureCount -ge $FailureThreshold) {
+
+            Write-Log "Primary connection unavailable: primary adapter or IPv4 unavailable." "WARNING"
+
+            Switch-MonitoringMode -NewMode "BACKUP" -MetricPending $true
+
+            Write-Log "Switched to BACKUP mode. Waiting for primary adapter and IPv4 address." "WARNING" -SaveStats
+
+            Show-Toast -Type Red
+        }
+    }
+
+    if ($script:Mode -eq "BACKUP" -and $script:BackupMetricPending -and $CurrentAdapter) {
+
+        if (Set-PrimaryMetric -Metric $BackupMetric) {
+
+            $script:BackupMetricPending = $false
+
+            Write-Log "Primary adapter metric set to $BackupMetric." "SUCCESS"
+        }
+    }
+}
+
 # -------------------- PARAMETER DISPATCH ----------------------
 
 if ($Install -and $Uninstall) {
@@ -1838,60 +1900,7 @@ try {
 
         if (-not $CurrentAdapter -or -not $CurrentAdapter.IPv4) {
 
-            if (-not $AdapterWasUnavailable) {
-
-                if (-not $Adapter) {
-                    Write-Log "Primary adapter is unavailable." "WARNING"
-                }
-                else {
-                    Write-Log "Primary adapter has no usable IPv4 address." "WARNING"
-                }
-
-                if ($script:PrimaryIP) {
-                    Write-Log "Primary adapter IPv4 address changed: $script:PrimaryIP -> unavailable" "INFO"
-                }
-
-                $AdapterWasUnavailable = $true
-            }
-
-            $PreviousIndex = $script:PrimaryIndex
-            $script:PrimaryIP = $null
-            $script:PrimaryIndex = if ($CurrentAdapter) {
-                $CurrentAdapter.InterfaceIndex
-            } else {
-                $null
-            }
-            
-            if ($Mode -eq "BACKUP" -and $PreviousIndex -ne $script:PrimaryIndex) {
-                $BackupMetricPending = $true
-            }
-            $SuccessCount = 0
-
-            if ($Mode -eq "PRIMARY") {
-
-                $FailureCount++
-
-                if ($FailureCount -ge $FailureThreshold) {
-
-                    Write-Log "Primary connection unavailable: primary adapter or IPv4 unavailable." "WARNING"
-
-                    Switch-MonitoringMode -NewMode "BACKUP" -MetricPending $true
-
-                    Write-Log "Switched to BACKUP mode. Waiting for primary adapter and IPv4 address." "WARNING" -SaveStats
-
-                    Show-Toast -Type Red
-                }
-            }
-
-            if ($Mode -eq "BACKUP" -and $BackupMetricPending -and $CurrentAdapter) {
-
-                if (Set-PrimaryMetric -Metric $BackupMetric) {
-
-                    $BackupMetricPending = $false
-
-                    Write-Log "Primary adapter metric set to $BackupMetric." "SUCCESS"
-                }
-            }
+            Handle-UnavailablePrimaryAdapter -Adapter $Adapter -CurrentAdapter $CurrentAdapter
 
             continue
         }
