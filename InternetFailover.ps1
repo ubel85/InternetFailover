@@ -1266,6 +1266,26 @@ function Start-FailoverTask {
     }
 }
 
+function Wait-FailoverTaskCompletion {
+    param($ExistingTask)
+
+    if ($ExistingTask -and $ExistingTask.State -eq 'Running') {
+        $ShutdownDeadline = [DateTime]::UtcNow.AddSeconds(10)
+
+        do {
+            $Task = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
+
+            if ($Task.State -ne 'Running') { break }
+
+            if ([DateTime]::UtcNow -ge $ShutdownDeadline) {
+                throw 'Monitoring released the mutex, but the scheduled task did not finish.'
+            }
+
+            Start-Sleep -Milliseconds 100
+        } while ($true)
+    }
+}
+
 # Process synchronization
 
 function Enter-Mutex {
@@ -1317,17 +1337,7 @@ function Enter-MaintenanceMutex {
         }
 
         # The mutex protects files; the task must also finish before it is replaced.
-        if ($ExistingTask -and $ExistingTask.State -eq 'Running') {
-            $ShutdownDeadline = [DateTime]::UtcNow.AddSeconds(10)
-            do {
-                $Task = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
-                if ($Task.State -ne 'Running') { break }
-                if ([DateTime]::UtcNow -ge $ShutdownDeadline) {
-                    throw 'Monitoring released the mutex, but the scheduled task did not finish.'
-                }
-                Start-Sleep -Milliseconds 100
-            } while ($true)
-        }
+        Wait-FailoverTaskCompletion -ExistingTask $ExistingTask
 
         return $true
     }
