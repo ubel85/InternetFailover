@@ -2,6 +2,23 @@
 
 All notable changes to InternetFailover will be documented in this file.
 
+## [1.0.1] - 2026-12-12
+
+### Changed
+
+- Refactored the codebase to improve structure, readability, and maintainability.
+- Reorganized functions and configuration variables by responsibility.
+- Reduced code duplication and simplified monitoring logic.
+- Standardized error handling, exception messages, and code comments.
+
+### Fixed
+
+- Prevented toast resource initialization failures from interrupting installation.
+- Prevented initial interface metric read failures from interrupting monitoring startup.
+- Improved error handling during loading animation startup and shutdown.
+- Improved resource cleanup reliability during monitoring shutdown.
+- Ensured a non-zero exit code on fatal monitoring errors.
+
 ## [1.0.0] - 2026-12-09
 
 Initial public release.
