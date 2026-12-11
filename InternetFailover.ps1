@@ -1499,6 +1499,39 @@ function Uninstall-InternetFailover {
 
 # -------------------- MONITORING FUNCTIONS --------------------
 
+function Initialize-MonitoringToast {
+    param(
+        [System.Threading.EventWaitHandle]$MonitorStopEvent
+    )
+
+    $script:ToastAvailable = $false
+    $RegistrationPerformed = $false
+
+    try {
+        $RegistrationPerformed = Initialize-ToastResources
+
+        if ($RegistrationPerformed) {
+            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds(5))) {
+                return $false
+            }
+        }
+
+        Initialize-ToastNotifier
+    }
+    catch {
+        $script:ToastAvailable = $false
+        Write-Log "Toast initialization failed: $($_.Exception.Message)" "WARNING"
+    }
+
+    if ($RegistrationPerformed -and $script:ToastAvailable) {
+        Show-Toast -Type Yellow `
+            -Message1 "Notification setup complete" `
+            -Message2 "Toast notifications ready"
+    }
+
+    return $true
+}
+
 function Switch-MonitoringMode {
     param(
         [ValidateSet("PRIMARY", "BACKUP")]
@@ -1599,29 +1632,8 @@ try {
 
     # Toast initialization
 
-    $script:ToastAvailable = $false
-    $RegistrationPerformed = $false
-
-    try {
-        $RegistrationPerformed = Initialize-ToastResources
-
-        if ($RegistrationPerformed) {
-            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds(5))) { return }
-        }
-
-        Initialize-ToastNotifier
-    }
-    catch {
-        $script:ToastAvailable = $false
-        Write-Log "Toast initialization failed: $($_.Exception.Message)" "WARNING"
-    }
-
-    # Registration notification
-
-    if ($RegistrationPerformed -and $script:ToastAvailable) {
-        Show-Toast -Type Yellow `
-            -Message1 "Notification setup complete" `
-            -Message2 "Toast notifications ready"
+    if (-not (Initialize-MonitoringToast -MonitorStopEvent $MonitorStopEvent)) {
+        return
     }
 
     # Primary adapter initialization
