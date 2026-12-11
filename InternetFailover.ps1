@@ -1489,7 +1489,7 @@ if ($null -eq $PrimaryAdapterGuid -or
     exit 1
 }
 
-# -------------------- MUTEX -----------------------------------
+# -------------------- PROCESS SYNCHRONIZATION -----------------
 
 $Mutex = New-Object System.Threading.Mutex($false, $MutexName)
 
@@ -1497,11 +1497,13 @@ $MutexOwned = $false
 $LogInitialized = $false
 $MonitorStopEvent = $null
 
-# -------------------- MAIN ------------------------------------
+# -------------------- MONITORING EXECUTION --------------------
 
 try {
 
-    # Prevent multiple script instances
+    # ---- Startup ----
+
+    # Acquire monitoring mutex
 
     try {
         $MutexOwned = $Mutex.WaitOne(0)
@@ -1522,7 +1524,7 @@ try {
     )
     $null = $MonitorStopEvent.Reset()
 
-    # Initialize log after acquiring mutex
+    # Storage initialization
 
     if (-not (Initialize-Storage)) {
         throw "Unable to initialize logging."
@@ -1534,7 +1536,7 @@ try {
 
     Write-Log "InternetFailover v$ScriptVersion started. PID: $PID" "SUCCESS" -SaveStats
 
-    # -------------------- INITIALIZE TOAST MODULE -----------------
+    # Toast initialization
 
     $script:ToastAvailable = $false
     $RegistrationPerformed = $false
@@ -1553,7 +1555,7 @@ try {
         Write-Log "Toast initialization failed: $($_.Exception.Message)" "WARNING"
     }
 
-    # -------------------- REGISTRATION NOTIFICATION ---------------
+    # Registration notification
 
     if ($RegistrationPerformed -and $script:ToastAvailable) {
         Show-Toast -Type Yellow `
@@ -1561,9 +1563,7 @@ try {
             -Message2 "Toast notifications ready"
     }
 
-    # -------------------- PRIMARY ADAPTER STARTUP -----------------
-
-    # Initialize primary adapter and cache its parameters
+    # Primary adapter initialization
 
     $WaitingForPrimaryAdapter = $true
     $PrimaryAdapter = $null
@@ -1591,7 +1591,7 @@ try {
 
     Show-Metrics
 
-    # Determine initial mode by checking actual primary adapter connectivity
+    # Initial mode detection
 
     $CurrentMetric = (
         Get-NetIPInterface `
@@ -1645,7 +1645,8 @@ try {
         }
     }
 
-    # Apply the required metric only when it differs
+    # Initial metric application
+
     while ($true) {
         if ($MonitorStopEvent.WaitOne(0)) { return }
 
@@ -1687,7 +1688,8 @@ try {
         if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return }
     }
 
-    # Initialize mode statistics
+    # Mode statistics initialization
+
     $script:CurrentMode = $Mode
     $script:ModeStartTime = Get-Date
 
@@ -1701,18 +1703,19 @@ try {
             -Message2 "Started in BACKUP mode"
     }
 
-    # Initialize counters and state
+    # Monitoring state initialization
+
     $FailureCount = 0
     $SuccessCount = 0
     $AdapterWasUnavailable = $false
     $BackupMetricPending = $false
 
-    # -------------------- MAIN LOOP -------------------------------
+    # ---- Monitoring loop ----
 
     while ($true) {
         if ($MonitorStopEvent.WaitOne(0)) { return }
 
-        # Select check interval
+        # Check interval
 
         if ($Mode -eq "PRIMARY") {
             if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($PrimaryCheckInterval))) { return }
@@ -1723,7 +1726,7 @@ try {
 
         Save-StatisticsIfDue
 
-        # Refresh adapter parameters once per monitoring cycle
+        # Adapter availability and refresh
 
         $Adapter = Get-PrimaryAdapter
         $CurrentAdapter = Initialize-PrimaryAdapter -Adapter $Adapter
@@ -1794,7 +1797,7 @@ try {
             continue
         }
 
-        # Update cached IPv4 address and interface index
+        # Adapter state update
 
         $PreviousIP = $script:PrimaryIP
         $PreviousIndex = $script:PrimaryIndex
@@ -1826,7 +1829,7 @@ try {
             $BackupMetricPending = $true
         }
 
-        # Apply backup metric when necessary
+        # Pending backup metric
 
         if ($Mode -eq "BACKUP" -and $BackupMetricPending) {
 
@@ -1838,11 +1841,11 @@ try {
             }
         }
 
-        # Check primary internet connection
+        # Internet connectivity check
 
         $PrimaryAvailable = Test-PrimaryInternet
 
-        # -------------------- PRIMARY MODE ----------------------------
+        # PRIMARY mode
 
         if ($Mode -eq "PRIMARY") {
 
@@ -1881,7 +1884,7 @@ try {
             }
         }
 
-        # -------------------- BACKUP MODE -----------------------------
+        # BACKUP mode
 
         elseif ($Mode -eq "BACKUP") {
 
