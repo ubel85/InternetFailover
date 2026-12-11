@@ -1242,6 +1242,21 @@ function Register-FailoverTask {
     Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Description 'InternetFailover network monitoring' -Force -ErrorAction Stop | Out-Null
 }
 
+function Start-FailoverTask {
+    Start-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
+
+    $Deadline = (Get-Date).AddSeconds(15)
+
+    do {
+        Start-Sleep -Milliseconds 500
+        $Task = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
+    } until ($Task.State -eq 'Running' -or (Get-Date) -ge $Deadline)
+
+    if ($Task.State -ne 'Running') {
+        throw 'Installation files and task were created, but the monitoring task did not enter Running state.'
+    }
+}
+
 # Process synchronization
 
 function Enter-Mutex {
@@ -1374,16 +1389,8 @@ function Install-InternetFailover {
         $InstallMutex.Dispose()
     }
 
-    Start-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
-    $Deadline = (Get-Date).AddSeconds(15)
-    do {
-        Start-Sleep -Milliseconds 500
-        $Task = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
-    } until ($Task.State -eq 'Running' -or (Get-Date) -ge $Deadline)
+    Start-FailoverTask
 
-    if ($Task.State -ne 'Running') {
-        throw 'Installation files and task were created, but the monitoring task did not enter Running state.'
-    }
     Write-Host "InternetFailover v$ScriptVersion installed. Monitoring task started." -ForegroundColor Green
 
     try {
