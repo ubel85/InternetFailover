@@ -16,6 +16,11 @@ $ScriptVersion = "1.0.0"
 
 # -------------------- CONFIGURATION ---------------------------
 
+# Application
+$AppName = "InternetFailover"
+$AppID = "InternetFailover"
+
+# Network
 $PrimaryMetric = 1
 $BackupMetric = 9999
 
@@ -24,24 +29,37 @@ $TestHosts = @(
     "8.8.8.8"
 )
 
+# Monitoring
 $FailureThreshold = 3
 $SuccessThreshold = 2
 
 $PrimaryCheckInterval = 10
 $BackupCheckInterval = 60
-
 $AdapterRetryInterval = 5
 
 $PingTimeout = 1500
 
+# Process synchronization
 $MutexName = "Global\InternetFailoverMutex"
 $StopEventName = "Global\InternetFailoverStopEvent"
 
+# Installation
 $InstallDirectory = Join-Path $env:ProgramFiles "InternetFailover"
 $InstalledScript = Join-Path $InstallDirectory "InternetFailover.ps1"
 $TaskName = "InternetFailover"
+
+# Registration
+$StartMenu = Join-Path $env:APPDATA `
+    "Microsoft\Windows\Start Menu\Programs"
+
+$ShortcutPath = Join-Path $StartMenu "$AppName.lnk"
+$PowerShellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
+
+# Assets
 $AssetDirectory = Join-Path $env:LOCALAPPDATA "InternetFailover\assets"
 $LogoPath = Join-Path $AssetDirectory "logo-as.ico"
+
+# Logging and statistics
 $DataDirectory = Join-Path $env:LOCALAPPDATA "InternetFailover\logs"
 $LogFile = Join-Path $DataDirectory "InternetFailover.log"
 $PreviousLogFile = Join-Path $DataDirectory "InternetFailover.prev.log"
@@ -49,6 +67,15 @@ $StatisticsFile = Join-Path $DataDirectory "InternetFailover.stats.txt"
 $PreviousStatisticsFile = Join-Path $DataDirectory "InternetFailover.prev.stats.txt"
 
 $StatisticsSaveInterval = 3600  # Seconds; 0 = disable periodic saving
+
+# Notifications
+$ToastTitle = "InternetFailover v$ScriptVersion"
+
+$ToastGreenMessage1 = "Primary connection restored"
+$ToastGreenMessage2 = "Switched to PRIMARY mode"
+
+$ToastRedMessage1 = "Primary connection unavailable"
+$ToastRedMessage2 = "Switched to BACKUP mode"
 
 # -------------------- ICON BASE64 -----------------------------
 
@@ -68,29 +95,57 @@ $LogoBase64 = @"
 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
 "@
 
-# -------------------- SCRIPT VARIABLES ------------------------
+# -------------------- RUNTIME STATE ---------------------------
 
+# Primary adapter
 $script:PrimaryIP = $null
 $script:PrimaryIndex = $null
 
-# -------------------- STATISTICS VARIABLES --------------------
-
+# Monitoring session
 $script:StartTime = $null
 
+# Connection mode
 $script:CurrentMode = $null
 $script:ModeStartTime = $null
 
+# Mode duration
 $script:PrimaryTime = [TimeSpan]::Zero
 $script:BackupTime = [TimeSpan]::Zero
 
-$script:BackupSwitchCount = 0
+# Switch counters
 $script:PrimarySwitchCount = 0
+$script:BackupSwitchCount = 0
 
+# Operation counters
 $script:ErrorCount = 0
 $script:PingRequestCount = 0
+
+# Statistics persistence
 $script:LastStatisticsSave = $null
 
-# -------------------- LOGGING ---------------------------------
+# -------------------- STORAGE FUNCTIONS -----------------------
+
+function Initialize-Storage {
+    try {
+        [IO.Directory]::CreateDirectory($DataDirectory) | Out-Null
+        # Rotate only after the mutex has been acquired.
+        if (Test-Path -LiteralPath $LogFile -ErrorAction Stop) {
+            Move-Item -LiteralPath $LogFile -Destination $PreviousLogFile -Force -ErrorAction Stop
+        }
+        if (Test-Path -LiteralPath $StatisticsFile -ErrorAction Stop) {
+            Move-Item -LiteralPath $StatisticsFile -Destination $PreviousStatisticsFile -Force -ErrorAction Stop
+        }
+
+        Set-Content -LiteralPath $LogFile -Value "" -Encoding UTF8 -ErrorAction Stop
+        return $true
+    }
+    catch {
+        Write-Host "Log initialization failed: $($_.Exception.Message)" -ForegroundColor Red
+        return $false
+    }
+}
+
+# -------------------- LOGGING FUNCTIONS -----------------------
 
 function Write-Log {
     param(
@@ -133,31 +188,13 @@ function Write-Log {
         }
     }
     catch {
-        Write-Host "Cannot write to log file: $_" -ForegroundColor Red
-    }
-}
-
-function Initialize-Storage {
-    try {
-        [IO.Directory]::CreateDirectory($DataDirectory) | Out-Null
-        # Rotate only after the mutex has been acquired.
-        if (Test-Path -LiteralPath $LogFile) {
-            Move-Item -LiteralPath $LogFile -Destination $PreviousLogFile -Force -ErrorAction Stop
-        }
-        if (Test-Path -LiteralPath $StatisticsFile) {
-            Move-Item -LiteralPath $StatisticsFile -Destination $PreviousStatisticsFile -Force -ErrorAction Stop
-        }
-
-        Set-Content -LiteralPath $LogFile -Value "" -Encoding UTF8 -ErrorAction Stop
-        return $true
-    }
-    catch {
-        Write-Host "Log initialization failed: $_" -ForegroundColor Red
-        return $false
+        Write-Host "Cannot write to log file: $($_.Exception.Message)" -ForegroundColor Red
     }
 }
 
 # -------------------- STATISTICS FUNCTIONS --------------------
+
+# Duration formatting
 
 function Format-Duration {
     param(
@@ -168,9 +205,11 @@ function Format-Duration {
 
     return "{0:00}:{1:00}:{2:00}" -f `
         $Hours,
-    $Duration.Minutes,
-    $Duration.Seconds
+        $Duration.Minutes,
+        $Duration.Seconds
 }
+
+# State management
 
 function Update-StatisticsTime {
     param(
@@ -197,15 +236,17 @@ function Set-StatisticsMode {
 
     Update-StatisticsTime
 
-    if ($NewMode -eq "BACKUP") {
-        $script:BackupSwitchCount++
-    }
-    elseif ($NewMode -eq "PRIMARY") {
+    if ($NewMode -eq "PRIMARY") {
         $script:PrimarySwitchCount++
+    }
+    elseif ($NewMode -eq "BACKUP") {
+        $script:BackupSwitchCount++
     }
 
     $script:CurrentMode = $NewMode
 }
+
+# Statistics persistence
 
 function Save-Statistics {
     if (-not $script:StartTime) { return }
@@ -218,7 +259,7 @@ function Save-Statistics {
     $PrimaryPercent = 0
     $BackupPercent = 0
 
-    # Ignore sub-second durations to match the displayed time precision
+    # Calculate percentages only after more than one second of monitoring
     if ($TotalModeSeconds -gt 1) {
         $PrimaryPercent = [int][math]::Round(
             $script:PrimaryTime.TotalSeconds / $TotalModeSeconds * 100
@@ -226,7 +267,7 @@ function Save-Statistics {
         $BackupPercent = 100 - $PrimaryPercent
     }
 
-    $Switches = $script:BackupSwitchCount + $script:PrimarySwitchCount
+    $Switches = $script:PrimarySwitchCount + $script:BackupSwitchCount
     $Lines = @(
         "SessionStart=$($script:StartTime.ToString('dd.MM.yyyy HH:mm:ss'))"
         "TotalRuntime=$(Format-Duration ($Now - $script:StartTime))"
@@ -242,7 +283,7 @@ function Save-Statistics {
         $script:LastStatisticsSave = $Now
     }
     catch {
-        Write-Host "Cannot write statistics file: $_" -ForegroundColor Red
+        Write-Host "Cannot write statistics file: $($_.Exception.Message)" -ForegroundColor Red
     }
 }
 
@@ -254,9 +295,9 @@ function Save-StatisticsIfDue {
     }
 }
 
-# -------------------- PRIMARY ADAPTER INITIALIZATION ----------
+# -------------------- NETWORK FUNCTIONS -----------------------
 
-# Get adapter through .NET
+# Primary adapter
 
 function Get-PrimaryAdapter {
     try {
@@ -270,8 +311,6 @@ function Get-PrimaryAdapter {
         return $null
     }
 }
-
-# Initialize adapter parameters through .NET
 
 function Initialize-PrimaryAdapter {
 
@@ -293,27 +332,26 @@ function Initialize-PrimaryAdapter {
         }
 
         $IPv4Address = $IPProperties.UnicastAddresses |
-        Where-Object {
-            $_.Address.AddressFamily -eq
-            [System.Net.Sockets.AddressFamily]::InterNetwork -and
-            $_.Address.IPAddressToString -notlike "169.254.*" -and
-            $_.Address.IPAddressToString -ne "127.0.0.1"
-        } |
-        Select-Object -First 1
+            Where-Object {
+                $_.Address.AddressFamily -eq
+                [System.Net.Sockets.AddressFamily]::InterNetwork -and
+                $_.Address.IPAddressToString -notlike "169.254.*" -and
+                $_.Address.IPAddressToString -ne "127.0.0.1"
+            } |
+            Select-Object -First 1
 
         return [PSCustomObject]@{
             Name           = $Adapter.Name
-            InterfaceGuid = [guid]$Adapter.Id
+            InterfaceGuid  = [guid]$Adapter.Id
             Description    = $Adapter.Description
             Status         = $Adapter.OperationalStatus
             InterfaceIndex = $IPv4Properties.Index
-            IPv4 = if ($IPv4Address) {
+            IPv4           = if ($IPv4Address) {
                 $IPv4Address.Address.IPAddressToString
             } else {
                 $null
             }
-
-            PrefixLength = if ($IPv4Address) {
+            PrefixLength   = if ($IPv4Address) {
                 $IPv4Address.PrefixLength
             } else {
                 $null
@@ -326,7 +364,16 @@ function Initialize-PrimaryAdapter {
     }
 }
 
-# -------------------- INTERNET CHECK --------------------------
+function Update-PrimaryAdapterCache {
+    param(
+        $Adapter
+    )
+
+    $script:PrimaryIP = $Adapter.IPv4
+    $script:PrimaryIndex = $Adapter.InterfaceIndex
+}
+
+# Internet connectivity
 
 function Test-PrimaryInternet {
 
@@ -354,7 +401,16 @@ function Test-PrimaryInternet {
     return $false
 }
 
-# -------------------- CHANGE PRIMARY ADAPTER METRIC -----------
+# Interface metrics
+
+function Get-PrimaryMetric {
+    return (
+        Get-NetIPInterface `
+            -InterfaceIndex $script:PrimaryIndex `
+            -AddressFamily IPv4 `
+            -ErrorAction Stop
+    ).InterfaceMetric
+}
 
 function Set-PrimaryMetric {
     param(
@@ -374,12 +430,30 @@ function Set-PrimaryMetric {
     catch {
         $script:ErrorCount++
 
-        Write-Log "Failed to change primary adapter metric to $Metric. Error: $_" "ERROR" -SaveStats
+        Write-Log "Failed to change primary adapter metric to $Metric. Error: $($_.Exception.Message)" "ERROR" -SaveStats
         return $false
     }
 }
 
-# -------------------- SHOW NETWORK METRICS --------------------
+function Restore-AdapterMetric {
+    param(
+        [Parameter(Mandatory = $true)]
+        [guid]$AdapterGuid
+    )
+
+    $Adapter = Get-AdapterByGuid -AdapterGuid $AdapterGuid
+
+    if ($null -eq $Adapter) {
+        Write-Warning "Primary adapter not found (GUID: $AdapterGuid). Network metric could not be restored."
+        return
+    }
+
+    Set-NetIPInterface `
+        -InterfaceIndex $Adapter.InterfaceIndex `
+        -AddressFamily IPv4 `
+        -AutomaticMetric Enabled `
+        -ErrorAction Stop
+}
 
 function Show-Metrics {
 
@@ -398,30 +472,9 @@ function Show-Metrics {
     }
 }
 
-# -------------------- TOAST MODULE ----------------------------
+# -------------------- TOAST NOTIFICATION FUNCTIONS ------------
 
-# -------------------- CONFIGURATION ---------------------------
-
-$AppName = "InternetFailover"
-$AppID = "InternetFailover"
-
-$ToastTitle = "InternetFailover v$ScriptVersion"
-
-$ToastGreenMessage1 = "Primary connection restored"
-$ToastGreenMessage2 = "Switched to PRIMARY mode"
-
-$ToastRedMessage1 = "Primary connection unavailable"
-$ToastRedMessage2 = "Switched to BACKUP mode"
-
-# -------------------- REGISTRATION PATHS ----------------------
-
-$StartMenu = Join-Path $env:APPDATA `
-    "Microsoft\Windows\Start Menu\Programs"
-
-$ShortcutPath = Join-Path $StartMenu "$AppName.lnk"
-$PowerShellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powershell.exe"
-
-# -------------------- APP USER MODEL ID -----------------------
+# Application registration
 
 $RegistrationSource = @"
 using System;
@@ -577,34 +630,32 @@ public static class ShortcutRegistration
 }
 "@
 
-# -------------------- REGISTER APPLICATION --------------------
+function Test-ToastApplication {
+    if (-not (Test-Path $ShortcutPath)) {
+        return $false
+    }
+
+    try {
+        $RegisteredAppID = `
+            [InternetFailoverRegistration.ShortcutRegistration]::GetAppID(
+            $ShortcutPath
+        )
+
+        $WshShell = New-Object -ComObject WScript.Shell
+        $ExistingShortcut = $WshShell.CreateShortcut($ShortcutPath)
+
+        return ($RegisteredAppID -eq $AppID -and
+            $ExistingShortcut.IconLocation -eq "$LogoPath,0")
+    }
+    catch {
+        return $false
+    }
+}
 
 function Register-ToastApplication {
     param([switch]$Force)
 
-    $NeedsRegistration = $true
-
-    if (-not $Force -and (Test-Path $ShortcutPath)) {
-        try {
-            $RegisteredAppID = `
-                [InternetFailoverRegistration.ShortcutRegistration]::GetAppID(
-                $ShortcutPath
-            )
-
-            $WshShell = New-Object -ComObject WScript.Shell
-            $ExistingShortcut = $WshShell.CreateShortcut($ShortcutPath)
-
-            if ($RegisteredAppID -eq $AppID -and
-                $ExistingShortcut.IconLocation -eq "$LogoPath,0") {
-                $NeedsRegistration = $false
-            }
-        }
-        catch {
-            $NeedsRegistration = $true
-        }
-    }
-
-    if (-not $NeedsRegistration) {
+    if (-not $Force -and (Test-ToastApplication)) {
         return $false
     }
 
@@ -654,7 +705,33 @@ function Register-ToastApplication {
     }
 }
 
-# -------------------- ICON FUNCTION ---------------------------
+# Notification resources
+
+function Assert-IconFormat {
+    param(
+        [byte[]]$Bytes,
+        [string]$FileName
+    )
+
+    switch ([IO.Path]::GetExtension($FileName).ToLowerInvariant()) {
+        ".png" {
+            if ($Bytes.Length -lt 8 -or
+                [BitConverter]::ToString($Bytes[0..7]) -ne "89-50-4E-47-0D-0A-1A-0A") {
+                throw "Data in $FileName is not a valid PNG."
+            }
+        }
+        ".ico" {
+            if ($Bytes.Length -lt 6 -or
+                [BitConverter]::ToString($Bytes[0..3]) -ne "00-00-01-00" -or
+                [BitConverter]::ToUInt16($Bytes, 4) -eq 0) {
+                throw "Data in $FileName is not a valid ICO."
+            }
+        }
+        default {
+            throw "Unsupported icon format: $FileName"
+        }
+    }
+}
 
 function Save-ToastIcon {
     param(
@@ -676,24 +753,7 @@ function Save-ToastIcon {
         throw "Invalid Base64 for $FileName : $($_.Exception.Message)"
     }
 
-    switch ([IO.Path]::GetExtension($FileName).ToLowerInvariant()) {
-        ".png" {
-            if ($Bytes.Length -lt 8 -or
-                [BitConverter]::ToString($Bytes[0..7]) -ne "89-50-4E-47-0D-0A-1A-0A") {
-                throw "Data in $FileName is not a valid PNG."
-            }
-        }
-        ".ico" {
-            if ($Bytes.Length -lt 6 -or
-                [BitConverter]::ToString($Bytes[0..3]) -ne "00-00-01-00" -or
-                [BitConverter]::ToUInt16($Bytes, 4) -eq 0) {
-                throw "Data in $FileName is not a valid ICO."
-            }
-        }
-        default {
-            throw "Unsupported icon format: $FileName"
-        }
-    }
+    Assert-IconFormat -Bytes $Bytes -FileName $FileName
 
     $IconDirectory = $AssetDirectory
 
@@ -719,7 +779,6 @@ function Save-ToastIcon {
         }
     }
 
-    # Create or update only when necessary
     if ($WriteRequired) {
         [IO.File]::WriteAllBytes($Path, $Bytes)
     }
@@ -727,7 +786,176 @@ function Save-ToastIcon {
     return ([System.Uri]::new($Path)).AbsoluteUri
 }
 
+function Initialize-ToastResources {
+    param([switch]$Force)
+    $ErrorActionPreference = 'Stop'
+
+    if (-not ("InternetFailoverRegistration.ShortcutRegistration" -as [type])) {
+        Add-Type -TypeDefinition $RegistrationSource `
+            -Language CSharp -ErrorAction Stop
+    }
+
+    # Application logo validation and registration
+
+    if ([string]::IsNullOrWhiteSpace($LogoBase64)) {
+        throw "Base64 is not specified for the application logo. Fill in LogoBase64."
+    }
+
+    # Initialize application logo before shortcut registration
+    $null = Save-ToastIcon `
+        -Base64 $LogoBase64 `
+        -FileName "logo-as.ico"
+
+    $RegistrationPerformed = Register-ToastApplication -Force:$Force
+
+    # Icon validation
+
+    foreach ($Icon in @(
+            @{ Name = "Green"; Data = $IconGreenBase64 },
+            @{ Name = "Red"; Data = $IconRedBase64 },
+            @{ Name = "Yellow"; Data = $IconYellowBase64 }
+        )) {
+        if ([string]::IsNullOrWhiteSpace($Icon.Data)) {
+            throw "Base64 is not specified for the $($Icon.Name) icon. Fill in the corresponding variable."
+        }
+    }
+
+    # Icon initialization
+
+    $script:IconGreenUri = Save-ToastIcon `
+        -Base64 $IconGreenBase64 `
+        -FileName "InternetFailover-Green.png"
+
+    $script:IconRedUri = Save-ToastIcon `
+        -Base64 $IconRedBase64 `
+        -FileName "InternetFailover-Red.png"
+
+    $script:IconYellowUri = Save-ToastIcon `
+        -Base64 $IconYellowBase64 `
+        -FileName "InternetFailover-Yellow.png"
+
+    return $RegistrationPerformed
+}
+
+# Notification delivery
+
+function Initialize-ToastNotifier {
+    $ErrorActionPreference = 'Stop'
+    $script:ToastAvailable = $false
+    $script:Notifier = $null
+
+    [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+
+    [Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+
+    [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
+
+    $script:Notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($AppID)
+
+    if ($null -eq $script:Notifier) {
+        throw "Failed to create Toast Notifier."
+    }
+
+    $setting = $script:Notifier.Setting
+
+    # Allow the first notification when Windows has not initialized the notification setting yet.
+    if ($null -ne $setting -and $setting -ne "Enabled") {
+        throw "Toast notifications are unavailable: $setting"
+    }
+
+    $script:ToastAvailable = $true
+}
+
+function Show-Toast {
+    param(
+        [Parameter(Mandatory = $true)]
+        [ValidateSet("Green", "Red", "Yellow")]
+        [string]$Type,
+
+        [string]$Title = $ToastTitle,
+
+        [string]$Message1,
+
+        [string]$Message2
+    )
+
+    if (-not $script:ToastAvailable) {
+        return
+    }
+
+    try {
+        switch ($Type) {
+            "Green" {
+                $IconUri = $IconGreenUri
+
+                if (-not $Message1) {
+                    $Message1 = $ToastGreenMessage1
+                }
+
+                if (-not $Message2) {
+                    $Message2 = $ToastGreenMessage2
+                }
+            }
+
+            "Red" {
+                $IconUri = $IconRedUri
+
+                if (-not $Message1) {
+                    $Message1 = $ToastRedMessage1
+                }
+
+                if (-not $Message2) {
+                    $Message2 = $ToastRedMessage2
+                }
+            }
+
+            "Yellow" {
+                $IconUri = $IconYellowUri
+
+                if (-not $Message1) {
+                    $Message1 = "Informational notification"
+                }
+            }
+        }
+
+        $SafeTitle = [System.Security.SecurityElement]::Escape($Title)
+        $SafeMessage1 = [System.Security.SecurityElement]::Escape($Message1)
+        $SafeMessage2 = [System.Security.SecurityElement]::Escape($Message2)
+
+        $Xml = @"
+<toast duration="long">
+    <visual>
+        <binding template="ToastGeneric">
+            <image placement="appLogoOverride" src="$IconUri"/>
+            <text>$SafeTitle</text>
+            <text>$SafeMessage1</text>
+            <text>$SafeMessage2</text>
+        </binding>
+    </visual>
+</toast>
+"@
+
+        $ToastXml = New-Object Windows.Data.Xml.Dom.XmlDocument -ErrorAction Stop
+        $ToastXml.LoadXml($Xml)
+
+        $Toast = [Windows.UI.Notifications.ToastNotification]::new($ToastXml)
+
+        $script:Notifier.Show($Toast)
+    }
+    catch {
+        if ($Install -or $Uninstall) {
+            Write-Warning "Toast notification failed: $($_.Exception.Message)"
+        }
+        else {
+            Write-Log "Toast notification failed: $($_.Exception.Message)" "WARNING"
+        }
+    }
+}
+
 # -------------------- PRIMARY ADAPTER SELECTION ---------------
+
+# Adapter discovery
+
 function Get-PrimaryAdapterCandidates {
     Get-NetAdapter |
         Where-Object { $_.HardwareInterface -eq $true }
@@ -746,25 +974,31 @@ function Get-AdapterByGuid {
         Select-Object -First 1
 }
 
-function Restore-AdapterMetric {
-    param(
-        [Parameter(Mandatory = $true)]
-        [guid]$AdapterGuid
+function Get-AdapterConnectionDetails {
+    param (
+        $Adapter
     )
 
-    $Adapter = Get-AdapterByGuid -AdapterGuid $AdapterGuid
-
-    if ($null -eq $Adapter) {
-        Write-Warning "Primary adapter not found (GUID: $AdapterGuid). Network metric could not be restored."
-        return
+    if ($Adapter.Status -ne 'Up') {
+        return $Adapter.Status
     }
 
-    Set-NetIPInterface `
-        -InterfaceIndex $Adapter.InterfaceIndex `
-        -AddressFamily IPv4 `
-        -AutomaticMetric Enabled `
-        -ErrorAction Stop
+    $addresses = @(
+        Get-NetIPAddress `
+            -InterfaceIndex $Adapter.InterfaceIndex `
+            -AddressFamily IPv4 `
+            -ErrorAction SilentlyContinue |
+            Select-Object -ExpandProperty IPAddress
+    )
+
+    if ($addresses.Count -gt 0) {
+        return ($addresses -join ', ')
+    }
+
+    return "No IPv4 address"
 }
+
+# Adapter selection
 
 function Get-RecommendedPrimaryAdapter {
     param (
@@ -826,30 +1060,6 @@ function Get-RecommendedPrimaryAdapter {
     }
 
     return $null
-}
-
-function Get-AdapterConnectionDetails {
-    param (
-        $Adapter
-    )
-
-    if ($Adapter.Status -ne 'Up') {
-        return $Adapter.Status
-    }
-
-    $addresses = @(
-        Get-NetIPAddress `
-            -InterfaceIndex $Adapter.InterfaceIndex `
-            -AddressFamily IPv4 `
-            -ErrorAction SilentlyContinue |
-            Select-Object -ExpandProperty IPAddress
-    )
-
-    if ($addresses.Count -gt 0) {
-        return ($addresses -join ', ')
-    }
-
-    return "No IPv4 address"
 }
 
 function Select-PrimaryAdapter {
@@ -941,179 +1151,84 @@ function Select-PrimaryAdapter {
     }
 }
 
-# -------------------- INSTALLATION FUNCTIONS ------------------
+# -------------------- CONSOLE UI FUNCTIONS --------------------
 
-function Initialize-ToastResources {
-    param([switch]$Force)
-    $ErrorActionPreference = 'Stop'
-    # -------------------- COMPILE C# ------------------------------
+function Start-LoadingAnimation {
+    param ([string]$Message)
 
-    if (-not ("InternetFailoverRegistration.ShortcutRegistration" -as [type])) {
-        Add-Type -TypeDefinition $RegistrationSource `
-            -Language CSharp -ErrorAction Stop
+    if ([Console]::IsOutputRedirected -or $Host.Name -ne 'ConsoleHost') {
+        return $null
     }
 
-    # -------------------- INITIALIZE APPLICATION ------------------
+    $Worker = $null
 
-    if ([string]::IsNullOrWhiteSpace($LogoBase64)) {
-        throw "Base64 is not specified for the application logo. Fill in LogoBase64."
+    try {
+        $Worker = [PowerShell]::Create()
+
+        [void]$Worker.AddScript({
+            param ($Message)
+            $Dots = 0
+            while ($true) {
+                [Console]::Write("`r" + $Message + ('.' * $Dots) + (' ' * (3 - $Dots)))
+                $Dots = ($Dots + 1) % 4
+                Start-Sleep -Milliseconds 500
+            }
+        }).AddArgument($Message)
+        $Handle = $Worker.BeginInvoke()
+        return @{ Worker = $Worker; Handle = $Handle; Message = $Message }
     }
-
-    # Initialize application logo before shortcut registration
-    $null = Save-ToastIcon `
-        -Base64 $LogoBase64 `
-        -FileName "logo-as.ico"
-
-    $RegistrationPerformed = Register-ToastApplication -Force:$Force
-
-    # -------------------- VALIDATE ICONS --------------------------
-
-    foreach ($Icon in @(
-            @{ Name = "Green"; Data = $IconGreenBase64 },
-            @{ Name = "Red"; Data = $IconRedBase64 },
-            @{ Name = "Yellow"; Data = $IconYellowBase64 }
-        )) {
-        if ([string]::IsNullOrWhiteSpace($Icon.Data)) {
-            throw "Base64 is not specified for the $($Icon.Name) icon. Fill in the corresponding variable."
+    catch {
+        if ($null -ne $Worker) {
+            try {
+                $Worker.Dispose()
+            }
+            catch {
+                # Animation cleanup is non-critical.
+            }
         }
+
+        return $null
     }
-
-    # -------------------- INITIALIZE ICONS ------------------------
-
-    $script:IconGreenUri = Save-ToastIcon `
-        -Base64 $IconGreenBase64 `
-        -FileName "InternetFailover-Green.png"
-
-    $script:IconRedUri = Save-ToastIcon `
-        -Base64 $IconRedBase64 `
-        -FileName "InternetFailover-Red.png"
-
-    $script:IconYellowUri = Save-ToastIcon `
-        -Base64 $IconYellowBase64 `
-        -FileName "InternetFailover-Yellow.png"
-
-    return $RegistrationPerformed
 }
 
-function Initialize-ToastNotifier {
-    $ErrorActionPreference = 'Stop'
-    $script:ToastAvailable = $false
-    $script:Notifier = $null
+function Stop-LoadingAnimation {
+    param ($Animation)
 
-    [Windows.UI.Notifications.ToastNotificationManager, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
+    if ($null -eq $Animation) { return }
 
-    [Windows.UI.Notifications.ToastNotification, Windows.UI.Notifications, ContentType = WindowsRuntime] | Out-Null
-
-    [Windows.Data.Xml.Dom.XmlDocument, Windows.Data.Xml.Dom.XmlDocument, ContentType = WindowsRuntime] | Out-Null
-
-    $script:Notifier = [Windows.UI.Notifications.ToastNotificationManager]::CreateToastNotifier($AppID)
-
-    if ($null -eq $script:Notifier) {
-        throw "Failed to create Toast Notifier."
+    try {
+        $Animation.Worker.Stop()
     }
-
-    $setting = $script:Notifier.Setting
-
-    # Allow the first notification when Windows has not initialized the notification setting yet.
-    if ($null -ne $setting -and $setting -ne "Enabled") {
-        throw "Toast notifications are unavailable: $setting"
-    }
-
-    # Initialization successful
-    $script:ToastAvailable = $true
-}
-
-function Show-Toast {
-    param(
-        [Parameter(Mandatory = $true)]
-        [ValidateSet("Green", "Red", "Yellow")]
-        [string]$Type,
-
-        [string]$Title = $ToastTitle,
-
-        [string]$Message1,
-
-        [string]$Message2
-    )
-
-    if (-not $script:ToastAvailable) {
-        return
+    catch {
+        # Animation shutdown is non-critical.
     }
 
     try {
-        switch ($Type) {
-            "Green" {
-                $IconUri = $IconGreenUri
-
-                if (-not $Message1) {
-                    $Message1 = $ToastGreenMessage1
-                }
-
-                if (-not $Message2) {
-                    $Message2 = $ToastGreenMessage2
-                }
-            }
-
-            "Red" {
-                $IconUri = $IconRedUri
-
-                if (-not $Message1) {
-                    $Message1 = $ToastRedMessage1
-                }
-
-                if (-not $Message2) {
-                    $Message2 = $ToastRedMessage2
-                }
-            }
-
-            "Yellow" {
-                $IconUri = $IconYellowUri
-
-                if (-not $Message1) {
-                    $Message1 = "Informational notification"
-                }
-            }
-        }
-
-        $SafeTitle = [System.Security.SecurityElement]::Escape($Title)
-        $SafeMessage1 = [System.Security.SecurityElement]::Escape($Message1)
-        $SafeMessage2 = [System.Security.SecurityElement]::Escape($Message2)
-
-        $Xml = @"
-<toast duration="long">
-    <visual>
-        <binding template="ToastGeneric">
-            <image placement="appLogoOverride" src="$IconUri"/>
-            <text>$SafeTitle</text>
-            <text>$SafeMessage1</text>
-            <text>$SafeMessage2</text>
-        </binding>
-    </visual>
-</toast>
-"@
-
-        $ToastXml = New-Object Windows.Data.Xml.Dom.XmlDocument
-        $ToastXml.LoadXml($Xml)
-
-        $Toast = [Windows.UI.Notifications.ToastNotification]::new($ToastXml)
-
-        $script:Notifier.Show($Toast)
+        $Animation.Worker.Dispose()
     }
     catch {
-        if ($Install -or $Uninstall) {
-            Write-Warning "Toast notification failed: $($_.Exception.Message)"
-        }
-        else {
-            Write-Log "Toast notification failed: $($_.Exception.Message)" "WARNING"
-        }
+        # Animation cleanup is non-critical.
+    }
+
+    try {
+        [Console]::Write("`r" + (' ' * ($Animation.Message.Length + 3)) + "`r")
+    }
+    catch {
+        # Console cleanup is non-critical.
     }
 }
+
+# -------------------- MAINTENANCE FUNCTIONS -------------------
+
+# Administrator privileges
 
 function Test-Administrator {
     $Identity = [Security.Principal.WindowsIdentity]::GetCurrent()
     $Principal = New-Object Security.Principal.WindowsPrincipal($Identity)
     return $Principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
 }
+
+# Scheduled task management
 
 function Get-InstalledPrimaryAdapterGuid {
     param(
@@ -1153,16 +1268,62 @@ function Register-FailoverTask {
     Register-ScheduledTask -TaskName $TaskName -Action $Action -Trigger $Trigger -Principal $Principal -Settings $Settings -Description 'InternetFailover network monitoring' -Force -ErrorAction Stop | Out-Null
 }
 
+function Start-FailoverTask {
+    Start-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
+
+    $Deadline = (Get-Date).AddSeconds(15)
+
+    do {
+        Start-Sleep -Milliseconds 500
+        $Task = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
+    } until ($Task.State -eq 'Running' -or (Get-Date) -ge $Deadline)
+
+    if ($Task.State -ne 'Running') {
+        throw 'Installation files and task were created, but the monitoring task did not enter Running state.'
+    }
+}
+
+function Wait-FailoverTaskCompletion {
+    param($ExistingTask)
+
+    if ($ExistingTask -and $ExistingTask.State -eq 'Running') {
+        $ShutdownDeadline = [DateTime]::UtcNow.AddSeconds(10)
+
+        do {
+            $Task = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
+
+            if ($Task.State -ne 'Running') { break }
+
+            if ([DateTime]::UtcNow -ge $ShutdownDeadline) {
+                throw 'Monitoring released the mutex, but the scheduled task did not finish.'
+            }
+
+            Start-Sleep -Milliseconds 100
+        } while ($true)
+    }
+}
+
+# Process synchronization
+
+function Enter-Mutex {
+    param(
+        [System.Threading.Mutex]$Mutex,
+        [int]$Timeout = 0
+    )
+
+    try {
+        return $Mutex.WaitOne($Timeout)
+    }
+    catch [System.Threading.AbandonedMutexException] {
+        return $true
+    }
+}
+
 function Enter-MaintenanceMutex {
     param($OperationMutex, $ExistingTask, [ref]$LoadingAnimation)
     $Owned = $false
     try {
-        try {
-            $Owned = $OperationMutex.WaitOne(0)
-        }
-        catch [System.Threading.AbandonedMutexException] {
-            $Owned = $true
-        }
+        $Owned = Enter-Mutex -Mutex $OperationMutex
 
         if (-not $Owned) {
             try {
@@ -1181,12 +1342,7 @@ function Enter-MaintenanceMutex {
                 Write-Host 'Stopping InternetFailover monitoring...'
                 $null = $StopEvent.Set()
                 Write-Host 'Waiting for monitoring process to exit...'
-                try {
-                    $Owned = $OperationMutex.WaitOne(10000)
-                }
-                catch [System.Threading.AbandonedMutexException] {
-                    $Owned = $true
-                }
+                $Owned = Enter-Mutex -Mutex $OperationMutex -Timeout 10000
             }
             finally {
                 $StopEvent.Dispose()
@@ -1198,17 +1354,7 @@ function Enter-MaintenanceMutex {
         }
 
         # The mutex protects files; the task must also finish before it is replaced.
-        if ($ExistingTask -and $ExistingTask.State -eq 'Running') {
-            $ShutdownDeadline = [DateTime]::UtcNow.AddSeconds(10)
-            do {
-                $Task = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
-                if ($Task.State -ne 'Running') { break }
-                if ([DateTime]::UtcNow -ge $ShutdownDeadline) {
-                    throw 'Monitoring released the mutex, but the scheduled task did not finish.'
-                }
-                Start-Sleep -Milliseconds 100
-            } while ($true)
-        }
+        Wait-FailoverTaskCompletion -ExistingTask $ExistingTask
 
         return $true
     }
@@ -1218,46 +1364,7 @@ function Enter-MaintenanceMutex {
     }
 }
 
-function Start-LoadingAnimation {
-    param ([string]$Message)
-
-    if ([Console]::IsOutputRedirected -or $Host.Name -ne 'ConsoleHost') {
-        return $null
-    }
-
-    $Worker = [PowerShell]::Create()
-    try {
-        [void]$Worker.AddScript({
-            param ($Message)
-            $Dots = 0
-            while ($true) {
-                [Console]::Write("`r" + $Message + ('.' * $Dots) + (' ' * (3 - $Dots)))
-                $Dots = ($Dots + 1) % 4
-                Start-Sleep -Milliseconds 500
-            }
-        }).AddArgument($Message)
-        $Handle = $Worker.BeginInvoke()
-        return @{ Worker = $Worker; Handle = $Handle; Message = $Message }
-    }
-    catch {
-        $Worker.Dispose()
-        return $null
-    }
-}
-
-function Stop-LoadingAnimation {
-    param ($Animation)
-
-    if ($null -eq $Animation) { return }
-
-    try {
-        $Animation.Worker.Stop()
-    }
-    finally {
-        $Animation.Worker.Dispose()
-        [Console]::Write("`r" + (' ' * ($Animation.Message.Length + 3)) + "`r")
-    }
-}
+# Installation and uninstallation
 
 function Install-InternetFailover {
     $ErrorActionPreference = 'Stop'
@@ -1310,7 +1417,17 @@ function Install-InternetFailover {
             Copy-Item -LiteralPath $PSCommandPath -Destination $InstalledScript -Force -ErrorAction Stop
         }
 
-        $RegistrationPerformed = Initialize-ToastResources -Force
+        $RegistrationPerformed = $false
+        $ToastResourcesReady = $false
+
+        try {
+            $RegistrationPerformed = Initialize-ToastResources -Force
+            $ToastResourcesReady = $true
+        }
+        catch {
+            Write-Warning "Toast resource initialization failed: $($_.Exception.Message)"
+        }
+
         Register-FailoverTask -AdapterGuid $SelectedGuid
     }
     finally {
@@ -1318,31 +1435,25 @@ function Install-InternetFailover {
         $InstallMutex.Dispose()
     }
 
-    Start-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
-    $Deadline = (Get-Date).AddSeconds(15)
-    do {
-        Start-Sleep -Milliseconds 500
-        $Task = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction Stop
-    } until ($Task.State -eq 'Running' -or (Get-Date) -ge $Deadline)
+    Start-FailoverTask
 
-    if ($Task.State -ne 'Running') {
-        throw 'Installation files and task were created, but the monitoring task did not enter Running state.'
-    }
     Write-Host "InternetFailover v$ScriptVersion installed. Monitoring task started." -ForegroundColor Green
 
-    try {
-        if ($RegistrationPerformed) {
-            Start-Sleep -Seconds 5
+    if ($ToastResourcesReady) {
+        try {
+            if ($RegistrationPerformed) {
+                Start-Sleep -Seconds 5
+            }
+
+            Initialize-ToastNotifier
+
+            Show-Toast -Type Yellow `
+                -Message1 "Installation successful" `
+                -Message2 "Monitoring task started"
         }
-
-        Initialize-ToastNotifier
-
-        Show-Toast -Type Yellow `
-            -Message1 "Installation successful" `
-            -Message2 "Monitoring task started"
-    }
-    catch {
-        Write-Warning "Toast initialization failed: $($_.Exception.Message)"
+        catch {
+            Write-Warning "Toast initialization failed: $($_.Exception.Message)"
+        }
     }
 }
 
@@ -1415,6 +1526,342 @@ function Uninstall-InternetFailover {
     }
 }
 
+# -------------------- MONITORING FUNCTIONS --------------------
+
+function Initialize-MonitoringToast {
+    param(
+        [System.Threading.EventWaitHandle]$MonitorStopEvent
+    )
+
+    $script:ToastAvailable = $false
+    $RegistrationPerformed = $false
+
+    try {
+        $RegistrationPerformed = Initialize-ToastResources
+
+        if ($RegistrationPerformed) {
+            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds(5))) {
+                return $false
+            }
+        }
+
+        Initialize-ToastNotifier
+    }
+    catch {
+        $script:ToastAvailable = $false
+        Write-Log "Toast initialization failed: $($_.Exception.Message)" "WARNING"
+    }
+
+    if ($RegistrationPerformed -and $script:ToastAvailable) {
+        Show-Toast -Type Yellow `
+            -Message1 "Notification setup complete" `
+            -Message2 "Toast notifications ready"
+    }
+
+    return $true
+}
+
+function Wait-PrimaryAdapter {
+    param(
+        [System.Threading.EventWaitHandle]$MonitorStopEvent
+    )
+
+    $WaitingForPrimaryAdapter = $true
+    $PrimaryAdapter = $null
+
+    while (-not $PrimaryAdapter -or -not $PrimaryAdapter.IPv4) {
+        if ($MonitorStopEvent.WaitOne(0)) { return $null }
+
+        $PrimaryAdapter = Initialize-PrimaryAdapter
+
+        if (-not $PrimaryAdapter -or -not $PrimaryAdapter.IPv4) {
+
+            if ($WaitingForPrimaryAdapter) {
+                Write-Log "Waiting for primary adapter and IPv4 address..." "WARNING"
+                $WaitingForPrimaryAdapter = $false
+            }
+
+            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) {
+                return $null
+            }
+        }
+    }
+
+    return $PrimaryAdapter
+}
+
+function Get-InitialMonitoringMode {
+    param(
+        [System.Threading.EventWaitHandle]$MonitorStopEvent
+    )
+
+    $FailureCount = 0
+    $SuccessCount = 0
+    $Mode = $null
+
+    while (-not $Mode) {
+        if ($MonitorStopEvent.WaitOne(0)) { return $null }
+
+        $PrimaryAdapter = Initialize-PrimaryAdapter
+
+        if ($PrimaryAdapter) {
+            Update-PrimaryAdapterCache -Adapter $PrimaryAdapter
+
+            $PrimaryAvailable = Test-PrimaryInternet
+        }
+        else {
+            $PrimaryAvailable = $false
+        }
+
+        if ($PrimaryAvailable) {
+            $SuccessCount++
+            $FailureCount = 0
+
+            if ($SuccessCount -ge $SuccessThreshold) {
+                $Mode = "PRIMARY"
+            }
+        }
+        else {
+            $FailureCount++
+            $SuccessCount = 0
+
+            if ($FailureCount -ge $FailureThreshold) {
+                $Mode = "BACKUP"
+            }
+        }
+
+        if (-not $Mode) {
+            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($PrimaryCheckInterval))) {
+                return $null
+            }
+        }
+    }
+
+    return $Mode
+}
+
+function Set-InitialPrimaryMetric {
+    param(
+        [int]$RequiredMetric,
+        [System.Threading.EventWaitHandle]$MonitorStopEvent
+    )
+
+    while ($true) {
+        if ($MonitorStopEvent.WaitOne(0)) { return $false }
+
+        $PrimaryAdapter = Initialize-PrimaryAdapter
+
+        if (-not $PrimaryAdapter) {
+            Write-Log "Waiting for primary adapter to apply initial metric..." "WARNING"
+            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return $false }
+            continue
+        }
+
+        Update-PrimaryAdapterCache -Adapter $PrimaryAdapter
+
+        try {
+            $CurrentMetric = Get-PrimaryMetric
+        }
+        catch {
+            $script:ErrorCount++
+            Write-Log "Failed to read primary adapter metric: $($_.Exception.Message)" "ERROR" -SaveStats
+            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return $false }
+            continue
+        }
+
+        if ($CurrentMetric -eq $RequiredMetric) {
+            return $true
+        }
+
+        if (Set-PrimaryMetric -Metric $RequiredMetric) {
+            Write-Log "Primary adapter metric changed: $CurrentMetric -> $RequiredMetric" "INFO"
+            return $true
+        }
+
+        if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return $false }
+    }
+}
+
+function Switch-MonitoringMode {
+    param(
+        [ValidateSet("PRIMARY", "BACKUP")]
+        [string]$NewMode,
+
+        [bool]$MetricPending = $false
+    )
+
+    Set-StatisticsMode -NewMode $NewMode
+
+    $script:Mode = $NewMode
+
+    $script:FailureCount = 0
+    $script:SuccessCount = 0
+    $script:BackupMetricPending = $MetricPending
+}
+
+function Handle-UnavailablePrimaryAdapter {
+    param(
+        $Adapter,
+        $CurrentAdapter
+    )
+
+    if (-not $script:AdapterWasUnavailable) {
+
+        if (-not $Adapter) {
+            Write-Log "Primary adapter is unavailable." "WARNING"
+        }
+        else {
+            Write-Log "Primary adapter has no usable IPv4 address." "WARNING"
+        }
+
+        if ($script:PrimaryIP) {
+            Write-Log "Primary adapter IPv4 address changed: $script:PrimaryIP -> unavailable" "INFO"
+        }
+
+        $script:AdapterWasUnavailable = $true
+    }
+
+    $PreviousIndex = $script:PrimaryIndex
+    $script:PrimaryIP = $null
+    $script:PrimaryIndex = if ($CurrentAdapter) {
+        $CurrentAdapter.InterfaceIndex
+    } else {
+        $null
+    }
+
+    if ($script:Mode -eq "BACKUP" -and $PreviousIndex -ne $script:PrimaryIndex) {
+        $script:BackupMetricPending = $true
+    }
+    $script:SuccessCount = 0
+
+    if ($script:Mode -eq "PRIMARY") {
+
+        $script:FailureCount++
+
+        if ($script:FailureCount -ge $FailureThreshold) {
+
+            Write-Log "Primary connection unavailable: primary adapter or IPv4 unavailable." "WARNING"
+
+            Switch-MonitoringMode -NewMode "BACKUP" -MetricPending $true
+
+            Write-Log "Switched to BACKUP mode. Waiting for primary adapter and IPv4 address." "WARNING" -SaveStats
+
+            Show-Toast -Type Red
+        }
+    }
+
+    if ($script:Mode -eq "BACKUP" -and $script:BackupMetricPending -and $CurrentAdapter) {
+
+        if (Set-PrimaryMetric -Metric $BackupMetric) {
+
+            $script:BackupMetricPending = $false
+
+            Write-Log "Primary adapter metric set to $BackupMetric." "SUCCESS"
+        }
+    }
+}
+
+function Update-PrimaryAdapterState {
+    param(
+        $CurrentAdapter
+    )
+
+    $PreviousIP = $script:PrimaryIP
+    $PreviousIndex = $script:PrimaryIndex
+
+    Update-PrimaryAdapterCache -Adapter $CurrentAdapter
+
+    if ($PreviousIP -ne $script:PrimaryIP) {
+
+        if (-not $PreviousIP) {
+            $PreviousIP = "unavailable"
+        }
+
+        Write-Log "Primary adapter IPv4 address changed: $PreviousIP -> $script:PrimaryIP" "INFO"
+    }
+
+    if ($script:AdapterWasUnavailable) {
+
+        Write-Log "Primary adapter available. IP: $script:PrimaryIP | Index: $script:PrimaryIndex" "SUCCESS"
+
+        $script:AdapterWasUnavailable = $false
+
+        if ($script:Mode -eq "BACKUP") {
+            $script:BackupMetricPending = $true
+        }
+    }
+
+    if ($script:Mode -eq "BACKUP" -and $PreviousIndex -ne $script:PrimaryIndex) {
+        $script:BackupMetricPending = $true
+    }
+}
+
+function Invoke-PrimaryMode {
+    param(
+        [bool]$PrimaryAvailable
+    )
+
+    if ($PrimaryAvailable) {
+
+        $script:FailureCount = 0
+    }
+    else {
+
+        $script:FailureCount++
+
+        if ($script:FailureCount -ge $FailureThreshold) {
+
+            Write-Log "Primary connection unavailable." "WARNING"
+
+            if (Set-PrimaryMetric -Metric $BackupMetric) {
+
+                Switch-MonitoringMode -NewMode "BACKUP"
+
+                Write-Log "Switched to BACKUP mode. Primary adapter metric: $BackupMetric" "SUCCESS" -SaveStats
+
+                Show-Toast -Type Red
+            }
+            else {
+
+                $script:FailureCount = 0
+            }
+        }
+    }
+}
+
+function Invoke-BackupMode {
+    param(
+        [bool]$PrimaryAvailable
+    )
+
+    if ($PrimaryAvailable) {
+
+        $script:SuccessCount++
+
+        if ($script:SuccessCount -ge $SuccessThreshold) {
+
+            if (Set-PrimaryMetric -Metric $PrimaryMetric) {
+
+                Switch-MonitoringMode -NewMode "PRIMARY"
+
+                Write-Log "Primary connection restored." "SUCCESS"
+
+                Write-Log "Switched to PRIMARY mode. Primary adapter metric: $PrimaryMetric" "SUCCESS" -SaveStats
+
+                Show-Toast -Type Green
+            }
+            else {
+
+                $script:SuccessCount = 0
+            }
+        }
+    }
+    else {
+
+        $script:SuccessCount = 0
+    }
+}
+
 # -------------------- PARAMETER DISPATCH ----------------------
 
 if ($Install -and $Uninstall) {
@@ -1429,15 +1876,15 @@ if ($Install -or $Uninstall) {
         exit 0
     }
     catch {
-        $InstallationError = $_.Exception.Message
-        Write-Host "$Operation failed: $InstallationError" -ForegroundColor Red
+        $OperationError = $_.Exception.Message
+        Write-Host "$Operation failed: $OperationError" -ForegroundColor Red
         try {
             # Do not create installation resources just to report a failure.
             $RedIconPath = Join-Path $AssetDirectory 'InternetFailover-Red.png'
             if ((Test-Path -LiteralPath $ShortcutPath) -and (Test-Path -LiteralPath $RedIconPath)) {
                 $script:IconRedUri = ([System.Uri]::new($RedIconPath)).AbsoluteUri
                 Initialize-ToastNotifier
-                Show-Toast -Type Red -Message1 "$Operation failed" -Message2 $InstallationError
+                Show-Toast -Type Red -Message1 "$Operation failed" -Message2 $OperationError
             }
         }
         catch {
@@ -1447,14 +1894,13 @@ if ($Install -or $Uninstall) {
     }
 }
 
-# Validate the primary adapter GUID
 if ($null -eq $PrimaryAdapterGuid -or
     $PrimaryAdapterGuid -eq [guid]::Empty) {
     Write-Host "Primary adapter GUID is required." -ForegroundColor Red
     exit 1
 }
 
-# -------------------- MUTEX -----------------------------------
+# -------------------- PROCESS SYNCHRONIZATION -----------------
 
 $Mutex = New-Object System.Threading.Mutex($false, $MutexName)
 
@@ -1462,18 +1908,13 @@ $MutexOwned = $false
 $LogInitialized = $false
 $MonitorStopEvent = $null
 
-# -------------------- MAIN ------------------------------------
+# -------------------- MONITORING EXECUTION --------------------
 
 try {
 
-    # Prevent multiple script instances
+    # ---- Initialization ----
 
-    try {
-        $MutexOwned = $Mutex.WaitOne(0)
-    }
-    catch [System.Threading.AbandonedMutexException] {
-        $MutexOwned = $true
-    }
+    $MutexOwned = Enter-Mutex -Mutex $Mutex
 
     if (-not $MutexOwned) {
 
@@ -1487,8 +1928,6 @@ try {
     )
     $null = $MonitorStopEvent.Reset()
 
-    # Initialize log after acquiring mutex
-
     if (-not (Initialize-Storage)) {
         throw "Unable to initialize logging."
     }
@@ -1499,160 +1938,50 @@ try {
 
     Write-Log "InternetFailover v$ScriptVersion started. PID: $PID" "SUCCESS" -SaveStats
 
-    # -------------------- INITIALIZE TOAST MODULE -----------------
-
-    $script:ToastAvailable = $false
-    $RegistrationPerformed = $false
-
-    try {
-        $RegistrationPerformed = Initialize-ToastResources
-
-        if ($RegistrationPerformed) {
-            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds(5))) { return }
-        }
-
-        Initialize-ToastNotifier
-    }
-    catch {
-        $script:ToastAvailable = $false
-        Write-Log "Toast initialization failed: $($_.Exception.Message)" "WARNING"
+    if (-not (Initialize-MonitoringToast -MonitorStopEvent $MonitorStopEvent)) {
+        return
     }
 
-    # -------------------- REGISTRATION NOTIFICATION ---------------
+    # Primary adapter initialization
 
-    if ($RegistrationPerformed -and $script:ToastAvailable) {
-        Show-Toast -Type Yellow `
-            -Message1 "Notification setup complete" `
-            -Message2 "Toast notifications ready"
-    }
+    $PrimaryAdapter = Wait-PrimaryAdapter -MonitorStopEvent $MonitorStopEvent
 
-    # -------------------- PRIMARY ADAPTER STARTUP -----------------
+    if (-not $PrimaryAdapter) { return }
 
-    # Initialize primary adapter and cache its parameters
-
-    $WaitingForPrimaryAdapter = $true
-    $PrimaryAdapter = $null
-
-    while (-not $PrimaryAdapter -or -not $PrimaryAdapter.IPv4) {
-        if ($MonitorStopEvent.WaitOne(0)) { return }
-
-        $PrimaryAdapter = Initialize-PrimaryAdapter
-
-        if (-not $PrimaryAdapter -or -not $PrimaryAdapter.IPv4) {
-
-            if ($WaitingForPrimaryAdapter) {
-                Write-Log "Waiting for primary adapter and IPv4 address..." "WARNING"
-                $WaitingForPrimaryAdapter = $false
-            }
-
-            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return }
-        }
-    }
-
-    $script:PrimaryIP = $PrimaryAdapter.IPv4
-    $script:PrimaryIndex = $PrimaryAdapter.InterfaceIndex
+    Update-PrimaryAdapterCache -Adapter $PrimaryAdapter
 
     Write-Log "Primary adapter initialized. Name: $($PrimaryAdapter.Name) | GUID: $PrimaryAdapterGuid | IP: $script:PrimaryIP | Index: $script:PrimaryIndex" "SUCCESS"
 
     Show-Metrics
 
-    # Determine initial mode by checking actual primary adapter connectivity
+    # Initial mode and required metric determination
 
-    $CurrentMetric = (
-        Get-NetIPInterface `
-            -InterfaceIndex $script:PrimaryIndex `
-            -AddressFamily IPv4 `
-            -ErrorAction Stop
-    ).InterfaceMetric
+    try {
+        $CurrentMetric = Get-PrimaryMetric
 
-    Write-Log "Current primary adapter metric: $CurrentMetric"
-
-    $FailureCount = 0
-    $SuccessCount = 0
-    $Mode = $null
-
-    while (-not $Mode) {
-        if ($MonitorStopEvent.WaitOne(0)) { return }
-
-        # Refresh adapter parameters if available
-        $PrimaryAdapter = Initialize-PrimaryAdapter
-
-        if ($PrimaryAdapter) {
-            $script:PrimaryIP = $PrimaryAdapter.IPv4
-            $script:PrimaryIndex = $PrimaryAdapter.InterfaceIndex
-            $PrimaryAvailable = Test-PrimaryInternet
-        }
-        else {
-            $PrimaryAvailable = $false
-        }
-
-        if ($PrimaryAvailable) {
-            $SuccessCount++
-            $FailureCount = 0
-
-            if ($SuccessCount -ge $SuccessThreshold) {
-                $Mode = "PRIMARY"
-                $RequiredMetric = $PrimaryMetric
-            }
-        }
-        else {
-            $FailureCount++
-            $SuccessCount = 0
-
-            if ($FailureCount -ge $FailureThreshold) {
-                $Mode = "BACKUP"
-                $RequiredMetric = $BackupMetric
-            }
-        }
-
-        if (-not $Mode) {
-            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($PrimaryCheckInterval))) { return }
-        }
+        Write-Log "Current primary adapter metric: $CurrentMetric"
+    }
+    catch {
+        Write-Log "Failed to read initial primary adapter metric: $($_.Exception.Message)" "WARNING"
     }
 
-    # Apply the required metric only when it differs
-    while ($true) {
-        if ($MonitorStopEvent.WaitOne(0)) { return }
+    $Mode = Get-InitialMonitoringMode -MonitorStopEvent $MonitorStopEvent
 
-        $PrimaryAdapter = Initialize-PrimaryAdapter
+    if (-not $Mode) { return }
 
-        if (-not $PrimaryAdapter) {
-            Write-Log "Waiting for primary adapter to apply initial metric..." "WARNING"
-            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return }
-            continue
-        }
-
-        $script:PrimaryIP = $PrimaryAdapter.IPv4
-        $script:PrimaryIndex = $PrimaryAdapter.InterfaceIndex
-
-        try {
-            $CurrentMetric = (
-                Get-NetIPInterface `
-                    -InterfaceIndex $script:PrimaryIndex `
-                    -AddressFamily IPv4 `
-                    -ErrorAction Stop
-            ).InterfaceMetric
-        }
-        catch {
-            $script:ErrorCount++
-            Write-Log "Failed to read primary adapter metric: $_" "ERROR" -SaveStats
-            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return }
-            continue
-        }
-
-        if ($CurrentMetric -eq $RequiredMetric) {
-            break
-        }
-
-        if (Set-PrimaryMetric -Metric $RequiredMetric) {
-            Write-Log "Primary adapter metric changed: $CurrentMetric -> $RequiredMetric" "INFO"
-            break
-        }
-
-        if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return }
+    $RequiredMetric = if ($Mode -eq "PRIMARY") {
+        $PrimaryMetric
+    }
+    else {
+        $BackupMetric
     }
 
-    # Initialize mode statistics
+    if (-not (Set-InitialPrimaryMetric -RequiredMetric $RequiredMetric -MonitorStopEvent $MonitorStopEvent)) {
+        return
+    }
+
+    # Mode statistics initialization
+
     $script:CurrentMode = $Mode
     $script:ModeStartTime = Get-Date
 
@@ -1666,18 +1995,19 @@ try {
             -Message2 "Started in BACKUP mode"
     }
 
-    # Initialize counters and state
+    # Monitoring state initialization
+
     $FailureCount = 0
     $SuccessCount = 0
     $AdapterWasUnavailable = $false
     $BackupMetricPending = $false
 
-    # -------------------- MAIN LOOP -------------------------------
+    # ---- Monitoring loop ----
 
     while ($true) {
         if ($MonitorStopEvent.WaitOne(0)) { return }
 
-        # Select check interval
+        # Mode-dependent check interval
 
         if ($Mode -eq "PRIMARY") {
             if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($PrimaryCheckInterval))) { return }
@@ -1688,110 +2018,21 @@ try {
 
         Save-StatisticsIfDue
 
-        # Refresh adapter parameters once per monitoring cycle
+        # Adapter availability and refresh
 
         $Adapter = Get-PrimaryAdapter
         $CurrentAdapter = Initialize-PrimaryAdapter -Adapter $Adapter
 
         if (-not $CurrentAdapter -or -not $CurrentAdapter.IPv4) {
 
-            if (-not $AdapterWasUnavailable) {
-
-                if (-not $Adapter) {
-                    Write-Log "Primary adapter is unavailable." "WARNING"
-                }
-                else {
-                    Write-Log "Primary adapter has no usable IPv4 address." "WARNING"
-                }
-
-                if ($script:PrimaryIP) {
-                    Write-Log "Primary adapter IPv4 address changed: $script:PrimaryIP -> unavailable" "INFO"
-                }
-
-                $AdapterWasUnavailable = $true
-            }
-
-            $PreviousIndex = $script:PrimaryIndex
-            $script:PrimaryIP = $null
-            $script:PrimaryIndex = if ($CurrentAdapter) {
-                $CurrentAdapter.InterfaceIndex
-            } else {
-                $null
-            }
-            
-            if ($Mode -eq "BACKUP" -and $PreviousIndex -ne $script:PrimaryIndex) {
-                $BackupMetricPending = $true
-            }
-            $SuccessCount = 0
-
-            if ($Mode -eq "PRIMARY") {
-
-                $FailureCount++
-
-                if ($FailureCount -ge $FailureThreshold) {
-
-                    Write-Log "Primary connection unavailable: primary adapter or IPv4 unavailable." "WARNING"
-
-                    Set-StatisticsMode -NewMode "BACKUP"
-
-                    $Mode = "BACKUP"
-
-                    $FailureCount = 0
-                    $SuccessCount = 0
-                    $BackupMetricPending = $true
-
-                    Write-Log "Switched to BACKUP mode. Waiting for primary adapter and IPv4 address." "WARNING" -SaveStats
-
-                    Show-Toast -Type Red
-                }
-            }
-
-            if ($Mode -eq "BACKUP" -and $BackupMetricPending -and $CurrentAdapter) {
-
-                if (Set-PrimaryMetric -Metric $BackupMetric) {
-
-                    $BackupMetricPending = $false
-
-                    Write-Log "Primary adapter metric set to $BackupMetric." "SUCCESS"
-                }
-            }
+            Handle-UnavailablePrimaryAdapter -Adapter $Adapter -CurrentAdapter $CurrentAdapter
 
             continue
         }
 
-        # Update cached IPv4 address and interface index
+        Update-PrimaryAdapterState -CurrentAdapter $CurrentAdapter
 
-        $PreviousIP = $script:PrimaryIP
-        $PreviousIndex = $script:PrimaryIndex
-
-        $script:PrimaryIP = $CurrentAdapter.IPv4
-        $script:PrimaryIndex = $CurrentAdapter.InterfaceIndex
-
-        if ($PreviousIP -ne $script:PrimaryIP) {
-
-            if (-not $PreviousIP) {
-                $PreviousIP = "unavailable"
-            }
-
-            Write-Log "Primary adapter IPv4 address changed: $PreviousIP -> $script:PrimaryIP" "INFO"
-        }
-
-        if ($AdapterWasUnavailable) {
-
-            Write-Log "Primary adapter available. IP: $script:PrimaryIP | Index: $script:PrimaryIndex" "SUCCESS"
-
-            $AdapterWasUnavailable = $false
-
-            if ($Mode -eq "BACKUP") {
-                $BackupMetricPending = $true
-            }
-        }
-
-        if ($Mode -eq "BACKUP" -and $PreviousIndex -ne $script:PrimaryIndex) {
-            $BackupMetricPending = $true
-        }
-
-        # Apply backup metric when necessary
+        # Apply deferred backup metric
 
         if ($Mode -eq "BACKUP" -and $BackupMetricPending) {
 
@@ -1803,86 +2044,13 @@ try {
             }
         }
 
-        # Check primary internet connection
-
         $PrimaryAvailable = Test-PrimaryInternet
 
-        # -------------------- PRIMARY MODE ----------------------------
-
         if ($Mode -eq "PRIMARY") {
-
-            if ($PrimaryAvailable) {
-
-                $FailureCount = 0
-            }
-            else {
-
-                $FailureCount++
-
-                if ($FailureCount -ge $FailureThreshold) {
-
-                    Write-Log "Primary connection unavailable." "WARNING"
-
-                    if (Set-PrimaryMetric -Metric $BackupMetric) {
-
-                        Set-StatisticsMode -NewMode "BACKUP"
-
-                        $Mode = "BACKUP"
-
-                        $FailureCount = 0
-                        $SuccessCount = 0
-
-                        $BackupMetricPending = $false
-
-                        Write-Log "Switched to BACKUP mode. Primary adapter metric: $BackupMetric" "SUCCESS" -SaveStats
-
-                        Show-Toast -Type Red
-                    }
-                    else {
-
-                        $FailureCount = 0
-                    }
-                }
-            }
+            Invoke-PrimaryMode -PrimaryAvailable $PrimaryAvailable
         }
-
-        # -------------------- BACKUP MODE -----------------------------
-
         elseif ($Mode -eq "BACKUP") {
-
-            if ($PrimaryAvailable) {
-
-                $SuccessCount++
-
-                if ($SuccessCount -ge $SuccessThreshold) {
-
-                    if (Set-PrimaryMetric -Metric $PrimaryMetric) {
-
-                        Set-StatisticsMode -NewMode "PRIMARY"
-
-                        $Mode = "PRIMARY"
-
-                        $FailureCount = 0
-                        $SuccessCount = 0
-
-                        $BackupMetricPending = $false
-
-                        Write-Log "Primary connection restored." "SUCCESS"
-
-                        Write-Log "Switched to PRIMARY mode. Primary adapter metric: $PrimaryMetric" "SUCCESS" -SaveStats
-
-                        Show-Toast -Type Green
-                    }
-                    else {
-
-                        $SuccessCount = 0
-                    }
-                }
-            }
-            else {
-
-                $SuccessCount = 0
-            }
+            Invoke-BackupMode -PrimaryAvailable $PrimaryAvailable
         }
     }
 }
@@ -1895,28 +2063,41 @@ catch {
 
     if ($LogInitialized) {
 
-        Write-Log "Fatal error: $_" "ERROR" -SaveStats
+        Write-Log "Fatal error: $($_.Exception.Message)" "ERROR" -SaveStats
     }
     else {
 
-        Write-Host "Fatal error: $_" -ForegroundColor Red
+        Write-Host "Fatal error: $($_.Exception.Message)" -ForegroundColor Red
     }
+
+    exit 1
 }
 
 # -------------------- CLEANUP ---------------------------------
 
 finally {
 
-    if ($MutexOwned) {
+    try {
+        if ($MutexOwned) {
 
-        if ($LogInitialized) {
-
-            Write-Log "InternetFailover stopped." "WARNING" -SaveStats
+            try {
+                if ($LogInitialized) {
+                    Write-Log "InternetFailover stopped." "WARNING" -SaveStats
+                }
+            }
+            finally {
+                try {
+                    if ($null -ne $MonitorStopEvent) {
+                        $MonitorStopEvent.Dispose()
+                    }
+                }
+                finally {
+                    $Mutex.ReleaseMutex()
+                }
+            }
         }
-
-        if ($null -ne $MonitorStopEvent) { $MonitorStopEvent.Dispose() }
-        $Mutex.ReleaseMutex()
     }
-
-    $Mutex.Dispose()
+    finally {
+        $Mutex.Dispose()
+    }
 }
