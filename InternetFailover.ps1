@@ -1884,15 +1884,15 @@ if ($Install -or $Uninstall) {
         exit 0
     }
     catch {
-        $InstallationError = $_.Exception.Message
-        Write-Host "$Operation failed: $InstallationError" -ForegroundColor Red
+        $OperationError = $_.Exception.Message
+        Write-Host "$Operation failed: $OperationError" -ForegroundColor Red
         try {
             # Do not create installation resources just to report a failure.
             $RedIconPath = Join-Path $AssetDirectory 'InternetFailover-Red.png'
             if ((Test-Path -LiteralPath $ShortcutPath) -and (Test-Path -LiteralPath $RedIconPath)) {
                 $script:IconRedUri = ([System.Uri]::new($RedIconPath)).AbsoluteUri
                 Initialize-ToastNotifier
-                Show-Toast -Type Red -Message1 "$Operation failed" -Message2 $InstallationError
+                Show-Toast -Type Red -Message1 "$Operation failed" -Message2 $OperationError
             }
         }
         catch {
