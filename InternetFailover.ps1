@@ -259,7 +259,7 @@ function Save-Statistics {
     $PrimaryPercent = 0
     $BackupPercent = 0
 
-    # Ignore sub-second durations to match the displayed time precision
+    # Calculate percentages only after more than one second of monitoring
     if ($TotalModeSeconds -gt 1) {
         $PrimaryPercent = [int][math]::Round(
             $script:PrimaryTime.TotalSeconds / $TotalModeSeconds * 100
@@ -299,8 +299,6 @@ function Save-StatisticsIfDue {
 
 # Primary adapter
 
-# Get adapter through .NET
-
 function Get-PrimaryAdapter {
     try {
         return [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
@@ -313,8 +311,6 @@ function Get-PrimaryAdapter {
         return $null
     }
 }
-
-# Initialize adapter parameters through .NET
 
 function Initialize-PrimaryAdapter {
 
@@ -783,7 +779,6 @@ function Save-ToastIcon {
         }
     }
 
-    # Create or update only when necessary
     if ($WriteRequired) {
         [IO.File]::WriteAllBytes($Path, $Bytes)
     }
@@ -794,14 +789,13 @@ function Save-ToastIcon {
 function Initialize-ToastResources {
     param([switch]$Force)
     $ErrorActionPreference = 'Stop'
-    # Compile C# registration code
 
     if (-not ("InternetFailoverRegistration.ShortcutRegistration" -as [type])) {
         Add-Type -TypeDefinition $RegistrationSource `
             -Language CSharp -ErrorAction Stop
     }
 
-    # Application initialization
+    # Application logo validation and registration
 
     if ([string]::IsNullOrWhiteSpace($LogoBase64)) {
         throw "Base64 is not specified for the application logo. Fill in LogoBase64."
@@ -869,7 +863,6 @@ function Initialize-ToastNotifier {
         throw "Toast notifications are unavailable: $setting"
     }
 
-    # Initialization successful
     $script:ToastAvailable = $true
 }
 
@@ -1609,7 +1602,6 @@ function Get-InitialMonitoringMode {
     while (-not $Mode) {
         if ($MonitorStopEvent.WaitOne(0)) { return $null }
 
-        # Refresh adapter parameters if available
         $PrimaryAdapter = Initialize-PrimaryAdapter
 
         if ($PrimaryAdapter) {
@@ -1902,7 +1894,6 @@ if ($Install -or $Uninstall) {
     }
 }
 
-# Validate the primary adapter GUID
 if ($null -eq $PrimaryAdapterGuid -or
     $PrimaryAdapterGuid -eq [guid]::Empty) {
     Write-Host "Primary adapter GUID is required." -ForegroundColor Red
@@ -1921,9 +1912,7 @@ $MonitorStopEvent = $null
 
 try {
 
-    # ---- Startup ----
-
-    # Acquire monitoring mutex
+    # ---- Initialization ----
 
     $MutexOwned = Enter-Mutex -Mutex $Mutex
 
@@ -1939,8 +1928,6 @@ try {
     )
     $null = $MonitorStopEvent.Reset()
 
-    # Storage initialization
-
     if (-not (Initialize-Storage)) {
         throw "Unable to initialize logging."
     }
@@ -1950,8 +1937,6 @@ try {
     $script:StartTime = Get-Date
 
     Write-Log "InternetFailover v$ScriptVersion started. PID: $PID" "SUCCESS" -SaveStats
-
-    # Toast initialization
 
     if (-not (Initialize-MonitoringToast -MonitorStopEvent $MonitorStopEvent)) {
         return
@@ -1969,7 +1954,7 @@ try {
 
     Show-Metrics
 
-    # Initial mode detection
+    # Initial mode and required metric determination
 
     try {
         $CurrentMetric = Get-PrimaryMetric
@@ -1990,8 +1975,6 @@ try {
     else {
         $BackupMetric
     }
-
-    # Initial metric application
 
     if (-not (Set-InitialPrimaryMetric -RequiredMetric $RequiredMetric -MonitorStopEvent $MonitorStopEvent)) {
         return
@@ -2024,7 +2007,7 @@ try {
     while ($true) {
         if ($MonitorStopEvent.WaitOne(0)) { return }
 
-        # Check interval
+        # Mode-dependent check interval
 
         if ($Mode -eq "PRIMARY") {
             if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($PrimaryCheckInterval))) { return }
@@ -2047,11 +2030,9 @@ try {
             continue
         }
 
-        # Adapter state update
-
         Update-PrimaryAdapterState -CurrentAdapter $CurrentAdapter
 
-        # Pending backup metric
+        # Apply deferred backup metric
 
         if ($Mode -eq "BACKUP" -and $BackupMetricPending) {
 
@@ -2063,21 +2044,12 @@ try {
             }
         }
 
-        # Internet connectivity check
-
         $PrimaryAvailable = Test-PrimaryInternet
 
-        # PRIMARY mode
-
         if ($Mode -eq "PRIMARY") {
-
             Invoke-PrimaryMode -PrimaryAvailable $PrimaryAvailable
         }
-
-        # BACKUP mode
-
         elseif ($Mode -eq "BACKUP") {
-
             Invoke-BackupMode -PrimaryAvailable $PrimaryAvailable
         }
     }
