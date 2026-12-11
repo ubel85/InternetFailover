@@ -2105,16 +2105,27 @@ catch {
 
 finally {
 
-    if ($MutexOwned) {
+    try {
+        if ($MutexOwned) {
 
-        if ($LogInitialized) {
-
-            Write-Log "InternetFailover stopped." "WARNING" -SaveStats
+            try {
+                if ($LogInitialized) {
+                    Write-Log "InternetFailover stopped." "WARNING" -SaveStats
+                }
+            }
+            finally {
+                try {
+                    if ($null -ne $MonitorStopEvent) {
+                        $MonitorStopEvent.Dispose()
+                    }
+                }
+                finally {
+                    $Mutex.ReleaseMutex()
+                }
+            }
         }
-
-        if ($null -ne $MonitorStopEvent) { $MonitorStopEvent.Dispose() }
-        $Mutex.ReleaseMutex()
     }
-
-    $Mutex.Dispose()
+    finally {
+        $Mutex.Dispose()
+    }
 }
