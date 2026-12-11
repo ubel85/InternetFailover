@@ -711,6 +711,32 @@ function Register-ToastApplication {
 
 # Notification resources
 
+function Assert-IconFormat {
+    param(
+        [byte[]]$Bytes,
+        [string]$FileName
+    )
+
+    switch ([IO.Path]::GetExtension($FileName).ToLowerInvariant()) {
+        ".png" {
+            if ($Bytes.Length -lt 8 -or
+                [BitConverter]::ToString($Bytes[0..7]) -ne "89-50-4E-47-0D-0A-1A-0A") {
+                throw "Data in $FileName is not a valid PNG."
+            }
+        }
+        ".ico" {
+            if ($Bytes.Length -lt 6 -or
+                [BitConverter]::ToString($Bytes[0..3]) -ne "00-00-01-00" -or
+                [BitConverter]::ToUInt16($Bytes, 4) -eq 0) {
+                throw "Data in $FileName is not a valid ICO."
+            }
+        }
+        default {
+            throw "Unsupported icon format: $FileName"
+        }
+    }
+}
+
 function Save-ToastIcon {
     param(
         [Parameter(Mandatory = $true)]
@@ -731,24 +757,7 @@ function Save-ToastIcon {
         throw "Invalid Base64 for $FileName : $($_.Exception.Message)"
     }
 
-    switch ([IO.Path]::GetExtension($FileName).ToLowerInvariant()) {
-        ".png" {
-            if ($Bytes.Length -lt 8 -or
-                [BitConverter]::ToString($Bytes[0..7]) -ne "89-50-4E-47-0D-0A-1A-0A") {
-                throw "Data in $FileName is not a valid PNG."
-            }
-        }
-        ".ico" {
-            if ($Bytes.Length -lt 6 -or
-                [BitConverter]::ToString($Bytes[0..3]) -ne "00-00-01-00" -or
-                [BitConverter]::ToUInt16($Bytes, 4) -eq 0) {
-                throw "Data in $FileName is not a valid ICO."
-            }
-        }
-        default {
-            throw "Unsupported icon format: $FileName"
-        }
-    }
+    Assert-IconFormat -Bytes $Bytes -FileName $FileName
 
     $IconDirectory = $AssetDirectory
 
