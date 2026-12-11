@@ -1167,8 +1167,11 @@ function Start-LoadingAnimation {
         return $null
     }
 
-    $Worker = [PowerShell]::Create()
+    $Worker = $null
+
     try {
+        $Worker = [PowerShell]::Create()
+
         [void]$Worker.AddScript({
             param ($Message)
             $Dots = 0
@@ -1182,7 +1185,15 @@ function Start-LoadingAnimation {
         return @{ Worker = $Worker; Handle = $Handle; Message = $Message }
     }
     catch {
-        $Worker.Dispose()
+        if ($null -ne $Worker) {
+            try {
+                $Worker.Dispose()
+            }
+            catch {
+                # Animation cleanup is non-critical.
+            }
+        }
+
         return $null
     }
 }
