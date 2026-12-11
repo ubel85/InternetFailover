@@ -1506,6 +1506,25 @@ if ($null -eq $PrimaryAdapterGuid -or
     exit 1
 }
 
+# -------------------- MONITORING FUNCTIONS --------------------
+
+function Switch-MonitoringMode {
+    param(
+        [ValidateSet("PRIMARY", "BACKUP")]
+        [string]$NewMode,
+
+        [bool]$MetricPending = $false
+    )
+
+    Set-StatisticsMode -NewMode $NewMode
+
+    $script:Mode = $NewMode
+
+    $script:FailureCount = 0
+    $script:SuccessCount = 0
+    $script:BackupMetricPending = $MetricPending
+}
+
 # -------------------- PROCESS SYNCHRONIZATION -----------------
 
 $Mutex = New-Object System.Threading.Mutex($false, $MutexName)
@@ -1775,13 +1794,7 @@ try {
 
                     Write-Log "Primary connection unavailable: primary adapter or IPv4 unavailable." "WARNING"
 
-                    Set-StatisticsMode -NewMode "BACKUP"
-
-                    $Mode = "BACKUP"
-
-                    $FailureCount = 0
-                    $SuccessCount = 0
-                    $BackupMetricPending = $true
+                    Switch-MonitoringMode -NewMode "BACKUP" -MetricPending $true
 
                     Write-Log "Switched to BACKUP mode. Waiting for primary adapter and IPv4 address." "WARNING" -SaveStats
 
@@ -1867,14 +1880,7 @@ try {
 
                     if (Set-PrimaryMetric -Metric $BackupMetric) {
 
-                        Set-StatisticsMode -NewMode "BACKUP"
-
-                        $Mode = "BACKUP"
-
-                        $FailureCount = 0
-                        $SuccessCount = 0
-
-                        $BackupMetricPending = $false
+                        Switch-MonitoringMode -NewMode "BACKUP"
 
                         Write-Log "Switched to BACKUP mode. Primary adapter metric: $BackupMetric" "SUCCESS" -SaveStats
 
@@ -1900,14 +1906,7 @@ try {
 
                     if (Set-PrimaryMetric -Metric $PrimaryMetric) {
 
-                        Set-StatisticsMode -NewMode "PRIMARY"
-
-                        $Mode = "PRIMARY"
-
-                        $FailureCount = 0
-                        $SuccessCount = 0
-
-                        $BackupMetricPending = $false
+                        Switch-MonitoringMode -NewMode "PRIMARY"
 
                         Write-Log "Primary connection restored." "SUCCESS"
 
