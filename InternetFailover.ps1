@@ -1612,6 +1612,48 @@ function Get-InitialMonitoringMode {
     return $Mode
 }
 
+function Set-InitialPrimaryMetric {
+    param(
+        [int]$RequiredMetric,
+        [System.Threading.EventWaitHandle]$MonitorStopEvent
+    )
+
+    while ($true) {
+        if ($MonitorStopEvent.WaitOne(0)) { return $false }
+
+        $PrimaryAdapter = Initialize-PrimaryAdapter
+
+        if (-not $PrimaryAdapter) {
+            Write-Log "Waiting for primary adapter to apply initial metric..." "WARNING"
+            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return $false }
+            continue
+        }
+
+        Update-PrimaryAdapterCache -Adapter $PrimaryAdapter
+
+        try {
+            $CurrentMetric = Get-PrimaryMetric
+        }
+        catch {
+            $script:ErrorCount++
+            Write-Log "Failed to read primary adapter metric: $_" "ERROR" -SaveStats
+            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return $false }
+            continue
+        }
+
+        if ($CurrentMetric -eq $RequiredMetric) {
+            return $true
+        }
+
+        if (Set-PrimaryMetric -Metric $RequiredMetric) {
+            Write-Log "Primary adapter metric changed: $CurrentMetric -> $RequiredMetric" "INFO"
+            return $true
+        }
+
+        if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return $false }
+    }
+}
+
 function Switch-MonitoringMode {
     param(
         [ValidateSet("PRIMARY", "BACKUP")]
@@ -1747,39 +1789,8 @@ try {
 
     # Initial metric application
 
-    while ($true) {
-        if ($MonitorStopEvent.WaitOne(0)) { return }
-
-        $PrimaryAdapter = Initialize-PrimaryAdapter
-
-        if (-not $PrimaryAdapter) {
-            Write-Log "Waiting for primary adapter to apply initial metric..." "WARNING"
-            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return }
-            continue
-        }
-
-        Update-PrimaryAdapterCache -Adapter $PrimaryAdapter
-
-        try {
-            $CurrentMetric = Get-PrimaryMetric
-        }
-        catch {
-            $script:ErrorCount++
-            Write-Log "Failed to read primary adapter metric: $_" "ERROR" -SaveStats
-            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return }
-            continue
-        }
-
-        if ($CurrentMetric -eq $RequiredMetric) {
-            break
-        }
-
-        if (Set-PrimaryMetric -Metric $RequiredMetric) {
-            Write-Log "Primary adapter metric changed: $CurrentMetric -> $RequiredMetric" "INFO"
-            break
-        }
-
-        if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return }
+    if (-not (Set-InitialPrimaryMetric -RequiredMetric $RequiredMetric -MonitorStopEvent $MonitorStopEvent)) {
+        return
     }
 
     # Mode statistics initialization
