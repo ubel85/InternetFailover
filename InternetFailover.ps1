@@ -634,32 +634,32 @@ public static class ShortcutRegistration
 }
 "@
 
+function Test-ToastApplication {
+    if (-not (Test-Path $ShortcutPath)) {
+        return $false
+    }
+
+    try {
+        $RegisteredAppID = `
+            [InternetFailoverRegistration.ShortcutRegistration]::GetAppID(
+            $ShortcutPath
+        )
+
+        $WshShell = New-Object -ComObject WScript.Shell
+        $ExistingShortcut = $WshShell.CreateShortcut($ShortcutPath)
+
+        return ($RegisteredAppID -eq $AppID -and
+            $ExistingShortcut.IconLocation -eq "$LogoPath,0")
+    }
+    catch {
+        return $false
+    }
+}
+
 function Register-ToastApplication {
     param([switch]$Force)
 
-    $NeedsRegistration = $true
-
-    if (-not $Force -and (Test-Path $ShortcutPath)) {
-        try {
-            $RegisteredAppID = `
-                [InternetFailoverRegistration.ShortcutRegistration]::GetAppID(
-                $ShortcutPath
-            )
-
-            $WshShell = New-Object -ComObject WScript.Shell
-            $ExistingShortcut = $WshShell.CreateShortcut($ShortcutPath)
-
-            if ($RegisteredAppID -eq $AppID -and
-                $ExistingShortcut.IconLocation -eq "$LogoPath,0") {
-                $NeedsRegistration = $false
-            }
-        }
-        catch {
-            $NeedsRegistration = $true
-        }
-    }
-
-    if (-not $NeedsRegistration) {
+    if (-not $Force -and (Test-ToastApplication)) {
         return $false
     }
 
