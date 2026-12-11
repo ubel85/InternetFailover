@@ -1532,6 +1532,35 @@ function Initialize-MonitoringToast {
     return $true
 }
 
+function Wait-PrimaryAdapter {
+    param(
+        [System.Threading.EventWaitHandle]$MonitorStopEvent
+    )
+
+    $WaitingForPrimaryAdapter = $true
+    $PrimaryAdapter = $null
+
+    while (-not $PrimaryAdapter -or -not $PrimaryAdapter.IPv4) {
+        if ($MonitorStopEvent.WaitOne(0)) { return $null }
+
+        $PrimaryAdapter = Initialize-PrimaryAdapter
+
+        if (-not $PrimaryAdapter -or -not $PrimaryAdapter.IPv4) {
+
+            if ($WaitingForPrimaryAdapter) {
+                Write-Log "Waiting for primary adapter and IPv4 address..." "WARNING"
+                $WaitingForPrimaryAdapter = $false
+            }
+
+            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) {
+                return $null
+            }
+        }
+    }
+
+    return $PrimaryAdapter
+}
+
 function Switch-MonitoringMode {
     param(
         [ValidateSet("PRIMARY", "BACKUP")]
@@ -1638,24 +1667,9 @@ try {
 
     # Primary adapter initialization
 
-    $WaitingForPrimaryAdapter = $true
-    $PrimaryAdapter = $null
+    $PrimaryAdapter = Wait-PrimaryAdapter -MonitorStopEvent $MonitorStopEvent
 
-    while (-not $PrimaryAdapter -or -not $PrimaryAdapter.IPv4) {
-        if ($MonitorStopEvent.WaitOne(0)) { return }
-
-        $PrimaryAdapter = Initialize-PrimaryAdapter
-
-        if (-not $PrimaryAdapter -or -not $PrimaryAdapter.IPv4) {
-
-            if ($WaitingForPrimaryAdapter) {
-                Write-Log "Waiting for primary adapter and IPv4 address..." "WARNING"
-                $WaitingForPrimaryAdapter = $false
-            }
-
-            if ($MonitorStopEvent.WaitOne([TimeSpan]::FromSeconds($AdapterRetryInterval))) { return }
-        }
-    }
+    if (-not $PrimaryAdapter) { return }
 
     Update-PrimaryAdapterCache -Adapter $PrimaryAdapter
 
