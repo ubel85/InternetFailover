@@ -1467,6 +1467,25 @@ function Uninstall-InternetFailover {
     }
 }
 
+# -------------------- MONITORING FUNCTIONS --------------------
+
+function Switch-MonitoringMode {
+    param(
+        [ValidateSet("PRIMARY", "BACKUP")]
+        [string]$NewMode,
+
+        [bool]$MetricPending = $false
+    )
+
+    Set-StatisticsMode -NewMode $NewMode
+
+    $script:Mode = $NewMode
+
+    $script:FailureCount = 0
+    $script:SuccessCount = 0
+    $script:BackupMetricPending = $MetricPending
+}
+
 # -------------------- PARAMETER DISPATCH ----------------------
 
 if ($Install -and $Uninstall) {
@@ -1504,25 +1523,6 @@ if ($null -eq $PrimaryAdapterGuid -or
     $PrimaryAdapterGuid -eq [guid]::Empty) {
     Write-Host "Primary adapter GUID is required." -ForegroundColor Red
     exit 1
-}
-
-# -------------------- MONITORING FUNCTIONS --------------------
-
-function Switch-MonitoringMode {
-    param(
-        [ValidateSet("PRIMARY", "BACKUP")]
-        [string]$NewMode,
-
-        [bool]$MetricPending = $false
-    )
-
-    Set-StatisticsMode -NewMode $NewMode
-
-    $script:Mode = $NewMode
-
-    $script:FailureCount = 0
-    $script:SuccessCount = 0
-    $script:BackupMetricPending = $MetricPending
 }
 
 # -------------------- PROCESS SYNCHRONIZATION -----------------
