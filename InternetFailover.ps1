@@ -1073,7 +1073,7 @@ function Select-PrimaryAdapter {
     $currentChoice = $null
     $recommendedChoice = $null
 
-    Write-Host "`nSelect the primary network adapter:"
+    Write-Host "Select the primary network adapter:"
     Write-Host ""
 
     for ($i = 0; $i -lt $Candidates.Count; $i++) {
@@ -1366,6 +1366,17 @@ function Enter-MaintenanceMutex {
 
 # Installation and uninstallation
 
+function Reset-ConsoleView {
+    Clear-Host
+
+    if ($env:HEADER_BORDER -and $env:HEADER_TITLE) {
+        Write-Host $env:HEADER_BORDER
+        Write-Host $env:HEADER_TITLE
+        Write-Host $env:HEADER_BORDER
+        Write-Host ""
+    }
+}
+
 function Install-InternetFailover {
     $ErrorActionPreference = 'Stop'
 
@@ -1406,6 +1417,7 @@ function Install-InternetFailover {
 
         # Verify that the selected adapter is still available
         if (Get-AdapterByGuid -AdapterGuid $SelectedGuid) {
+            Reset-ConsoleView
             break
         }
 
@@ -1413,7 +1425,7 @@ function Install-InternetFailover {
         Write-Host "`nPress any key to continue . . ." -NoNewline
         [Console]::ReadKey($true) | Out-Null
 
-        Clear-Host
+        Reset-ConsoleView
     }
 
     $InstallMutex = New-Object System.Threading.Mutex($false, $MutexName)

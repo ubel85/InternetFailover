@@ -2,6 +2,9 @@
 setlocal
 title InternetFailover
 
+set "HEADER_BORDER==============================="
+set "HEADER_TITLE=      InternetFailover"
+
 :: Check administrator privileges
 fltmc >nul 2>&1
 if errorlevel 1 (
@@ -12,10 +15,8 @@ if errorlevel 1 (
 
 :menu
 cls
-echo ==============================
-echo       InternetFailover
-echo ==============================
-echo.
+call :header
+
 echo [1] Install
 echo [2] Uninstall
 echo [3] Open logs
@@ -53,10 +54,7 @@ goto menu
 
 :run
 cls
-echo ==============================
-echo       InternetFailover
-echo ==============================
-echo.
+call :header
 
 set "SOURCE=%~f0"
 
@@ -78,5 +76,12 @@ if "%EXIT_CODE%"=="0" (
 echo.
 pause
 goto menu
+
+:header
+echo %HEADER_BORDER%
+echo %HEADER_TITLE%
+echo %HEADER_BORDER%
+echo.
+exit /b
 
 # POWERSHELL_START
