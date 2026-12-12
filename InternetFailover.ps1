@@ -1373,34 +1373,49 @@ function Install-InternetFailover {
         throw 'Run PowerShell as administrator under the Windows account that will use InternetFailover.'
     }
 
-    $Animation = Start-LoadingAnimation -Message "Detecting network adapters"
-    try {
-        $ExistingTask = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
-        $CurrentGuid = Get-InstalledPrimaryAdapterGuid -Task $ExistingTask
+    while ($true) {
 
-        # Select the primary network adapter
-        $Candidates = @(Get-PrimaryAdapterCandidates)
-        if ($Candidates.Count -eq 0) {
-            throw "No physical network adapters found."
+        $Animation = Start-LoadingAnimation -Message "Detecting network adapters"
+        try {
+            $ExistingTask = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
+            $CurrentGuid = Get-InstalledPrimaryAdapterGuid -Task $ExistingTask
+
+            # Select the primary network adapter
+            $Candidates = @(Get-PrimaryAdapterCandidates)
+            if ($Candidates.Count -eq 0) {
+                throw "No physical network adapters found."
+            }
+
+            $Recommended = Get-RecommendedPrimaryAdapter `
+                -Candidates $Candidates
+        }
+        finally {
+            Stop-LoadingAnimation -Animation $Animation
         }
 
-        $Recommended = Get-RecommendedPrimaryAdapter `
-            -Candidates $Candidates
-    }
-    finally {
-        Stop-LoadingAnimation -Animation $Animation
+        $SelectedAdapter = Select-PrimaryAdapter `
+            -Candidates $Candidates `
+            -Recommended $Recommended `
+            -CurrentGuid $CurrentGuid
+
+        if ($null -eq $SelectedAdapter) {
+            exit 2
+        }
+
+        $SelectedGuid = [guid]$SelectedAdapter.InterfaceGuid
+
+        # Verify that the selected adapter is still available
+        if (Get-AdapterByGuid -AdapterGuid $SelectedGuid) {
+            break
+        }
+
+        Write-Host "`nThe selected network adapter is no longer available." -ForegroundColor Yellow
+        Write-Host "`nPress any key to continue . . ." -NoNewline
+        [Console]::ReadKey($true) | Out-Null
+
+        Clear-Host
     }
 
-    $SelectedAdapter = Select-PrimaryAdapter `
-        -Candidates $Candidates `
-        -Recommended $Recommended `
-        -CurrentGuid $CurrentGuid
-
-    if ($null -eq $SelectedAdapter) {
-        exit 2
-    }
-
-    $SelectedGuid = [guid]$SelectedAdapter.InterfaceGuid
     $InstallMutex = New-Object System.Threading.Mutex($false, $MutexName)
     $Owned = $false
     try {
