@@ -37,8 +37,6 @@ $PrimaryCheckInterval = 10
 $BackupCheckInterval = 60
 $AdapterRetryInterval = 5
 
-$PingTimeout = 1500
-
 $TcpPort = 443
 $TcpTimeout = 1500
 
@@ -121,7 +119,6 @@ $script:BackupSwitchCount = 0
 
 # Operation counters
 $script:ErrorCount = 0
-$script:PingRequestCount = 0
 $script:TcpRequestCount = 0
 
 # Statistics persistence
@@ -279,7 +276,6 @@ function Save-Statistics {
         "BackupTime=$(Format-Duration $script:BackupTime) ($BackupPercent%)"
         "Switches=$Switches"
         "Errors=$script:ErrorCount"
-        "PingRequests=$script:PingRequestCount"
         "TcpRequests=$script:TcpRequestCount"
     )
 
@@ -380,7 +376,7 @@ function Update-PrimaryAdapterCache {
 
 # Internet connectivity
 
-function Test-PrimaryTcp {
+function Test-PrimaryInternet {
 
     if (-not $script:PrimaryIP -or -not $script:PrimaryIndex) {
         return $false
@@ -442,32 +438,6 @@ function Test-PrimaryTcp {
     }
 
     return $false
-}
-
-function Test-PrimaryInternet {
-
-    if (-not $script:PrimaryIP) {
-        return $false
-    }
-
-    foreach ($HostAddress in $TestHosts) {
-
-        $script:PingRequestCount++
-
-        $PingResult = & ping.exe -4 `
-            -S $script:PrimaryIP `
-            -n 1 `
-            -w $PingTimeout `
-            $HostAddress 2>&1
-
-        $Response = $PingResult -join "`n"
-
-        if ($Response -match '(?i)\bTTL\s*=\s*\d+') {
-            return $true
-        }
-    }
-
-    return Test-PrimaryTcp
 }
 
 # Interface metrics

@@ -68,7 +68,7 @@ InternetFailover monitors the selected primary network adapter and manages its I
 
 ### Connectivity Monitoring
 
-Internet connectivity is checked using ICMP ping requests to `1.1.1.1` and `8.8.8.8` from the primary adapter's IPv4 address. A check is considered successful if at least one of these hosts responds.
+InternetFailover checks internet connectivity by attempting to establish a TCP connection to `1.1.1.1` and, if that fails, `8.8.8.8` on port `443` through the primary network adapter. A check is considered successful if a connection to either host is established.
 
 The primary adapter is identified by its GUID, and its IPv4 address and interface index are automatically refreshed during monitoring.
 
@@ -112,7 +112,7 @@ InternetFailover maintains statistics for the current monitoring session.
 | `PrimaryTime` / `BackupTime` | Time and percentage spent in PRIMARY and BACKUP modes, respectively. |
 | `Switches` | Number of operating mode transitions. |
 | `Errors` | Number of operational errors encountered during monitoring. |
-| `PingRequests` | Number of ICMP ping requests sent. |
+| `TcpRequests` | Number of TCP connection attempts. |
 
 Time statistics reflect operating modes, not actual internet availability.
 
@@ -148,7 +148,7 @@ No manual cleanup is required.
 ## Limitations
 
 - Only IPv4 is supported.
-- Connectivity checks require ICMP traffic to be allowed.
+- Connectivity checks require outbound TCP connections on port `443` to at least one of the test hosts (`1.1.1.1` or `8.8.8.8`). Blocking both endpoints may cause unnecessary failover even when internet access is available.
 - Only physical network adapters can be selected as the primary adapter.
 - InternetFailover manages only the primary network adapter and does not monitor or configure backup connections.
 - Failover and failback are not instantaneous and depend on monitoring intervals and connectivity check thresholds.
@@ -162,8 +162,8 @@ No manual cleanup is required.
 | Primary adapter is not listed | Ensure the adapter is physical and recognized by Windows. |
 | Failover does not occur | Check whether monitoring is running and allow sufficient time for connectivity checks. |
 | Backup connection does not work | Verify backup connectivity independently. |
-| Unexpected failover | Check primary connectivity and ICMP availability. |
-| Failback does not occur | Check primary adapter availability, IPv4 address, and ICMP connectivity. Allow sufficient time for connectivity checks. |
+| Unexpected failover | Check primary connectivity and ensure outbound TCP connections on port `443` to the test hosts are allowed. |
+| Failback does not occur | Check primary adapter availability, IPv4 address, and TCP connectivity to the test hosts on port `443`. Allow sufficient time for connectivity checks. |
 | Toast notifications are not displayed | Check Windows notification settings for InternetFailover. |
 | Monitoring does not start automatically | Check that the InternetFailover scheduled task exists and is enabled. |
 

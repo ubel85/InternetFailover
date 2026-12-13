@@ -2,6 +2,14 @@
 
 All notable changes to InternetFailover will be documented in this file.
 
+## [Unreleased]
+
+### Changed
+
+- Switched internet connectivity checks from ICMP to TCP on port `443`.
+- Removed the dependency on `ping.exe`.
+- Replaced `PingRequests` with `TcpRequests` in session statistics.
+
 ## [1.0.1] - 2026-12-12
 
 ### Changed
