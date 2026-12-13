@@ -39,6 +39,9 @@ $AdapterRetryInterval = 5
 
 $PingTimeout = 1500
 
+$TcpPort = 443
+$TcpTimeout = 1500
+
 # Process synchronization
 $MutexName = "Global\InternetFailoverMutex"
 $StopEventName = "Global\InternetFailoverStopEvent"
@@ -119,6 +122,7 @@ $script:BackupSwitchCount = 0
 # Operation counters
 $script:ErrorCount = 0
 $script:PingRequestCount = 0
+$script:TcpRequestCount = 0
 
 # Statistics persistence
 $script:LastStatisticsSave = $null
@@ -276,6 +280,7 @@ function Save-Statistics {
         "Switches=$Switches"
         "Errors=$script:ErrorCount"
         "PingRequests=$script:PingRequestCount"
+        "TcpRequests=$script:TcpRequestCount"
     )
 
     try {
@@ -375,6 +380,70 @@ function Update-PrimaryAdapterCache {
 
 # Internet connectivity
 
+function Test-PrimaryTcp {
+
+    if (-not $script:PrimaryIP -or -not $script:PrimaryIndex) {
+        return $false
+    }
+
+    foreach ($HostAddress in $TestHosts) {
+
+        $Socket = $null
+        $WaitHandle = $null
+
+        try {
+            $Socket = [System.Net.Sockets.Socket]::new(
+                [System.Net.Sockets.AddressFamily]::InterNetwork,
+                [System.Net.Sockets.SocketType]::Stream,
+                [System.Net.Sockets.ProtocolType]::Tcp
+            )
+
+            # IP_UNICAST_IF requires the interface index in network byte order.
+            $Socket.SetSocketOption(
+                [System.Net.Sockets.SocketOptionLevel]::IP,
+                [System.Net.Sockets.SocketOptionName]31,
+                [System.Net.IPAddress]::HostToNetworkOrder(
+                    [int]$script:PrimaryIndex
+                )
+            )
+
+            $Socket.Bind(
+                [System.Net.IPEndPoint]::new(
+                    [System.Net.IPAddress]::Parse($script:PrimaryIP), 0
+                )
+            )
+
+            $script:TcpRequestCount++
+
+            $Async = $Socket.BeginConnect(
+                [System.Net.IPAddress]::Parse($HostAddress),
+                $TcpPort, $null, $null
+            )
+
+            $WaitHandle = $Async.AsyncWaitHandle
+
+            if ($WaitHandle.WaitOne($TcpTimeout)) {
+                $Socket.EndConnect($Async)
+                return $true
+            }
+        }
+        catch {
+            continue
+        }
+        finally {
+            if ($Socket) {
+                $Socket.Dispose()
+            }
+
+            if ($WaitHandle) {
+                $WaitHandle.Dispose()
+            }
+        }
+    }
+
+    return $false
+}
+
 function Test-PrimaryInternet {
 
     if (-not $script:PrimaryIP) {
@@ -398,7 +467,7 @@ function Test-PrimaryInternet {
         }
     }
 
-    return $false
+    return Test-PrimaryTcp
 }
 
 # Interface metrics
