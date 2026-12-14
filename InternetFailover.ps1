@@ -106,7 +106,6 @@ $script:PrimaryIndex = $null
 $script:StartTime = $null
 
 # Connection mode
-$script:CurrentMode = $null
 $script:ModeStartTime = $null
 
 # Mode duration
@@ -220,17 +219,17 @@ function Update-StatisticsTime {
     if (-not $script:ModeStartTime) { return }
     $Elapsed = $Now - $script:ModeStartTime
 
-    if ($script:CurrentMode -eq "PRIMARY") {
+    if ($script:Mode -eq "PRIMARY") {
         $script:PrimaryTime += $Elapsed
     }
-    elseif ($script:CurrentMode -eq "BACKUP") {
+    elseif ($script:Mode -eq "BACKUP") {
         $script:BackupTime += $Elapsed
     }
 
     $script:ModeStartTime = $Now
 }
 
-function Set-StatisticsMode {
+function Update-ModeStatistics {
     param(
         [string]$NewMode
     )
@@ -243,8 +242,6 @@ function Set-StatisticsMode {
     elseif ($NewMode -eq "BACKUP") {
         $script:BackupSwitchCount++
     }
-
-    $script:CurrentMode = $NewMode
 }
 
 # Statistics persistence
@@ -1764,7 +1761,7 @@ function Switch-MonitoringMode {
         [bool]$MetricPending = $false
     )
 
-    Set-StatisticsMode -NewMode $NewMode
+    Update-ModeStatistics -NewMode $NewMode
 
     $script:Mode = $NewMode
 
@@ -2056,7 +2053,6 @@ try {
 
     # Mode statistics initialization
 
-    $script:CurrentMode = $Mode
     $script:ModeStartTime = Get-Date
 
     if ($Mode -eq "PRIMARY") {
