@@ -58,7 +58,7 @@ $PowerShellExe = Join-Path $env:SystemRoot "System32\WindowsPowerShell\v1.0\powe
 
 # Assets
 $AssetDirectory = Join-Path $env:LOCALAPPDATA "InternetFailover\assets"
-$LogoPath = Join-Path $AssetDirectory "logo-as.ico"
+$LogoPath = Join-Path $AssetDirectory "logo-if.ico"
 
 # Logging and statistics
 $DataDirectory = Join-Path $env:LOCALAPPDATA "InternetFailover\logs"
@@ -843,7 +843,7 @@ function Initialize-ToastResources {
     # Initialize application logo before shortcut registration
     $null = Save-ToastIcon `
         -Base64 $LogoBase64 `
-        -FileName "logo-as.ico"
+        -FileName "logo-if.ico"
 
     $RegistrationPerformed = Register-ToastApplication -Force:$Force
 
