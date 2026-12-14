@@ -1359,7 +1359,7 @@ function Enter-Mutex {
 }
 
 function Enter-MaintenanceMutex {
-    param($OperationMutex, $ExistingTask, [ref]$LoadingAnimation)
+    param($OperationMutex, $ExistingTask)
     $Owned = $false
     try {
         $Owned = Enter-Mutex -Mutex $OperationMutex
@@ -1373,14 +1373,7 @@ function Enter-MaintenanceMutex {
             }
 
             try {
-                if ($null -ne $LoadingAnimation) {
-                    $AnimationToStop = $LoadingAnimation.Value
-                    $LoadingAnimation.Value = $null
-                    Stop-LoadingAnimation -Animation $AnimationToStop
-                }
-                Write-Host 'Stopping InternetFailover monitoring...'
                 $null = $StopEvent.Set()
-                Write-Host 'Waiting for monitoring process to exit...'
                 $Owned = Enter-Mutex -Mutex $OperationMutex -Timeout 10000
             }
             finally {
@@ -1467,48 +1460,63 @@ function Install-InternetFailover {
         Reset-ConsoleView
     }
 
-    $InstallMutex = New-Object System.Threading.Mutex($false, $MutexName)
-    $Owned = $false
+    $InstallWarnings = @()
+    $Animation = Start-LoadingAnimation -Message "Installing InternetFailover"
     try {
-        $Owned = Enter-MaintenanceMutex -OperationMutex $InstallMutex -ExistingTask $ExistingTask
-
-        # Restore the previous adapter metric if the primary adapter has changed
-        if ($null -ne $CurrentGuid -and $CurrentGuid -ne $SelectedGuid) {
-            Restore-AdapterMetric -AdapterGuid $CurrentGuid
-        }
-
-        [IO.Directory]::CreateDirectory($InstallDirectory) | Out-Null
-        [IO.Directory]::CreateDirectory($DataDirectory) | Out-Null
-        if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($InstalledScript)) {
-            Copy-Item -LiteralPath $PSCommandPath -Destination $InstalledScript -Force -ErrorAction Stop
-        }
-
-        $RegistrationPerformed = $false
-        $ToastResourcesReady = $false
-
+        $InstallMutex = New-Object System.Threading.Mutex($false, $MutexName)
+        $Owned = $false
         try {
-            $RegistrationPerformed = Initialize-ToastResources -Force
-            $ToastResourcesReady = $true
+            $Owned = Enter-MaintenanceMutex -OperationMutex $InstallMutex -ExistingTask $ExistingTask
+
+            # Restore the previous adapter metric if the primary adapter has changed
+            if ($null -ne $CurrentGuid -and $CurrentGuid -ne $SelectedGuid) {
+                Restore-AdapterMetric -AdapterGuid $CurrentGuid `
+                    -WarningAction SilentlyContinue `
+                    -WarningVariable +InstallWarnings
+            }
+
+            [IO.Directory]::CreateDirectory($InstallDirectory) | Out-Null
+            [IO.Directory]::CreateDirectory($DataDirectory) | Out-Null
+            if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($InstalledScript)) {
+                Copy-Item -LiteralPath $PSCommandPath -Destination $InstalledScript -Force -ErrorAction Stop
+            }
+
+            $RegistrationPerformed = $false
+            $ToastResourcesReady = $false
+
+            try {
+                $RegistrationPerformed = Initialize-ToastResources -Force
+                $ToastResourcesReady = $true
+            }
+            catch {
+                Write-Warning "Toast resource initialization failed: $($_.Exception.Message)" `
+                    -WarningAction SilentlyContinue `
+                    -WarningVariable +InstallWarnings
+            }
+
+            Register-FailoverTask -AdapterGuid $SelectedGuid
         }
-        catch {
-            Write-Warning "Toast resource initialization failed: $($_.Exception.Message)"
+        finally {
+            if ($Owned) { $InstallMutex.ReleaseMutex() }
+            $InstallMutex.Dispose()
         }
 
-        Register-FailoverTask -AdapterGuid $SelectedGuid
+        Start-FailoverTask
+
+        if ($ToastResourcesReady -and $RegistrationPerformed) {
+            Start-Sleep -Seconds 5
+        }
     }
     finally {
-        if ($Owned) { $InstallMutex.ReleaseMutex() }
-        $InstallMutex.Dispose()
-    }
+        Stop-LoadingAnimation -Animation $Animation
 
-    Start-FailoverTask
+        foreach ($WarningMessage in $InstallWarnings) {
+            Write-Warning $WarningMessage
+        }
+    }
 
     if ($ToastResourcesReady) {
         try {
-            if ($RegistrationPerformed) {
-                Start-Sleep -Seconds 5
-            }
-
             Initialize-ToastNotifier
 
             Show-Toast -Type Yellow `
@@ -1537,7 +1545,7 @@ function Uninstall-InternetFailover {
             $ExistingTask = Get-ScheduledTask -TaskName $TaskName -TaskPath '\' -ErrorAction SilentlyContinue
             $CurrentGuid = Get-InstalledPrimaryAdapterGuid -Task $ExistingTask
             $OperationMutex = New-Object System.Threading.Mutex($false, $MutexName)
-            $Owned = Enter-MaintenanceMutex -OperationMutex $OperationMutex -ExistingTask $ExistingTask -LoadingAnimation ([ref]$Animation)
+            $Owned = Enter-MaintenanceMutex -OperationMutex $OperationMutex -ExistingTask $ExistingTask
         }
         finally {
             Stop-LoadingAnimation -Animation $Animation
