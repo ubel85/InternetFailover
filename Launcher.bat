@@ -62,14 +62,10 @@ powershell.exe -NoProfile -Command "$tmpPs1 = Join-Path ([IO.Path]::GetTempPath(
 
 set "EXIT_CODE=%ERRORLEVEL%"
 
-echo.
+if "%EXIT_CODE%"=="2" goto menu
 
-if "%EXIT_CODE%"=="0" (
-    if "%ACTION%"=="-Install" echo InternetFailover installed successfully.
-    if "%ACTION%"=="-Uninstall" echo InternetFailover uninstalled successfully.
-) else if "%EXIT_CODE%"=="2" (
-    goto menu
-) else (
+if not "%EXIT_CODE%"=="0" (
+    echo.
     echo Operation failed. Exit code: %EXIT_CODE%
 )
 

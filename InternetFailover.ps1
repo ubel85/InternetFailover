@@ -1503,8 +1503,6 @@ function Install-InternetFailover {
 
     Start-FailoverTask
 
-    Write-Host "InternetFailover v$ScriptVersion installed. Monitoring task started." -ForegroundColor Green
-
     if ($ToastResourcesReady) {
         try {
             if ($RegistrationPerformed) {
@@ -1521,6 +1519,8 @@ function Install-InternetFailover {
             Write-Warning "Toast initialization failed: $($_.Exception.Message)"
         }
     }
+
+    Write-Host "InternetFailover v$ScriptVersion installed. Monitoring task started." -ForegroundColor Green
 }
 
 function Uninstall-InternetFailover {
