@@ -140,7 +140,6 @@ function Initialize-Storage {
         return $true
     }
     catch {
-        Write-Host "Log initialization failed: $($_.Exception.Message)" -ForegroundColor Red
         return $false
     }
 }
@@ -164,13 +163,13 @@ function Write-Log {
             -Value $LogMessage `
             -Encoding UTF8 `
             -ErrorAction Stop
-
-        if ($SaveStats -and $script:StartTime) {
-            Save-Statistics
-        }
     }
     catch {
-        Write-Host "Cannot write to log file: $($_.Exception.Message)" -ForegroundColor Red
+        # Logging failures must not interrupt monitoring.
+    }
+
+    if ($SaveStats -and $script:StartTime) {
+        Save-Statistics
     }
 }
 
@@ -263,7 +262,7 @@ function Save-Statistics {
         $script:LastStatisticsSave = $Now
     }
     catch {
-        Write-Host "Cannot write statistics file: $($_.Exception.Message)" -ForegroundColor Red
+        # Statistics write failures must not interrupt monitoring.
     }
 }
 
@@ -2116,10 +2115,6 @@ catch {
     if ($LogInitialized) {
 
         Write-Log "Fatal error: $($_.Exception.Message)" "ERROR" -SaveStats
-    }
-    else {
-
-        Write-Host "Fatal error: $($_.Exception.Message)" -ForegroundColor Red
     }
 
     exit 1
