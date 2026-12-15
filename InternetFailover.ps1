@@ -1973,8 +1973,7 @@ if ($null -eq $PrimaryAdapterGuid -or
 
 # -------------------- PROCESS SYNCHRONIZATION -----------------
 
-$Mutex = New-Object System.Threading.Mutex($false, $MutexName)
-
+$Mutex = $null
 $MutexOwned = $false
 $LogInitialized = $false
 $MonitorStopEvent = $null
@@ -1985,6 +1984,7 @@ try {
 
     # ---- Initialization ----
 
+    $Mutex = [System.Threading.Mutex]::new($false, $MutexName)
     $MutexOwned = Enter-Mutex -Mutex $Mutex
 
     if (-not $MutexOwned) {
@@ -2168,6 +2168,6 @@ finally {
         }
     }
     finally {
-        $Mutex.Dispose()
+        if ($null -ne $Mutex) { $Mutex.Dispose() }
     }
 }
