@@ -158,24 +158,6 @@ function Write-Log {
 
     $LogMessage = "[$Time] [$Level] $Message"
 
-    switch ($Level) {
-        "SUCCESS" {
-            Write-Host $LogMessage -ForegroundColor Green
-        }
-
-        "WARNING" {
-            Write-Host $LogMessage -ForegroundColor Yellow
-        }
-
-        "ERROR" {
-            Write-Host $LogMessage -ForegroundColor Red
-        }
-
-        default {
-            Write-Host $LogMessage -ForegroundColor Gray
-        }
-    }
-
     try {
         Add-Content `
             -LiteralPath $LogFile `
