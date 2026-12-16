@@ -200,7 +200,7 @@ Run the build script:
 .\Build.ps1
 ```
 
-The build script combines the PowerShell source and the BAT launcher into a single standalone file:
+The build script embeds the icon resources from the `assets` directory into the PowerShell script and combines it with the BAT launcher into a single standalone file:
 
 ```text
 dist\InternetFailover.bat
