@@ -19,7 +19,8 @@ call :header
 
 echo [1] Install
 echo [2] Uninstall
-echo [3] Open logs
+echo [3] Monitoring status
+echo [4] Open logs
 echo [0] Exit
 echo.
 
@@ -28,7 +29,8 @@ set /p "OPTION=Select an option: "
 
 if "%OPTION%"=="1" goto install
 if "%OPTION%"=="2" goto uninstall
-if "%OPTION%"=="3" goto logs
+if "%OPTION%"=="3" goto status
+if "%OPTION%"=="4" goto logs
 if "%OPTION%"=="0" exit /b 0
 
 goto menu
@@ -39,6 +41,10 @@ goto run
 
 :uninstall
 set "ACTION=-Uninstall"
+goto run
+
+:status
+set "ACTION=-Status"
 goto run
 
 :logs
