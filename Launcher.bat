@@ -23,6 +23,8 @@ echo [3] Monitoring status
 echo [4] Open logs
 echo [0] Exit
 echo.
+echo [R] Restart monitoring
+echo.
 
 set "OPTION="
 set /p "OPTION=Select an option: "
@@ -32,6 +34,7 @@ if "%OPTION%"=="2" goto uninstall
 if "%OPTION%"=="3" goto status
 if "%OPTION%"=="4" goto logs
 if "%OPTION%"=="0" exit /b 0
+if /i "%OPTION%"=="R" goto restart
 
 goto menu
 
@@ -45,6 +48,10 @@ goto run
 
 :status
 set "ACTION=-Status"
+goto run
+
+:restart
+set "ACTION=-Restart"
 goto run
 
 :logs
