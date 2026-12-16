@@ -43,6 +43,7 @@ $TcpTimeout = 1500
 # Process synchronization
 $MutexName = "Global\InternetFailoverMutex"
 $StopEventName = "Global\InternetFailoverStopEvent"
+$PrimaryModeEventName = "Global\InternetFailoverPrimaryMode"
 
 # Installation
 $InstallDirectory = Join-Path $env:ProgramFiles "InternetFailover"
@@ -1734,6 +1735,43 @@ function Set-InitialPrimaryMetric {
     }
 }
 
+function Initialize-PrimaryModeEvent {
+    param(
+        [ValidateSet("PRIMARY", "BACKUP")]
+        [string]$Mode
+    )
+
+    try {
+        $InitialState = ($Mode -eq "PRIMARY")
+        $CreatedNew = $false
+
+        $script:PrimaryModeEvent = [System.Threading.EventWaitHandle]::new(
+            $InitialState,
+            [System.Threading.EventResetMode]::ManualReset,
+            $PrimaryModeEventName,
+            [ref]$CreatedNew
+        )
+
+        # Synchronize an existing event with the current mode.
+        if (-not $CreatedNew) {
+            if ($InitialState) {
+                $null = $script:PrimaryModeEvent.Set()
+            }
+            else {
+                $null = $script:PrimaryModeEvent.Reset()
+            }
+        }
+    }
+    catch {
+        if ($null -ne $script:PrimaryModeEvent) {
+            $script:PrimaryModeEvent.Dispose()
+            $script:PrimaryModeEvent = $null
+        }
+
+        Write-Log "Failed to initialize monitoring mode event: $($_.Exception.Message)" "WARNING"
+    }
+}
+
 function Switch-MonitoringMode {
     param(
         [ValidateSet("PRIMARY", "BACKUP")]
@@ -1749,6 +1787,23 @@ function Switch-MonitoringMode {
     $script:FailureCount = 0
     $script:SuccessCount = 0
     $script:BackupMetricPending = $MetricPending
+
+    if ($null -ne $script:PrimaryModeEvent) {
+        try {
+            if ($NewMode -eq "PRIMARY") {
+                $null = $script:PrimaryModeEvent.Set()
+            }
+            else {
+                $null = $script:PrimaryModeEvent.Reset()
+            }
+        }
+        catch {
+            $script:PrimaryModeEvent.Dispose()
+            $script:PrimaryModeEvent = $null
+
+            Write-Log "Failed to update monitoring mode event: $($_.Exception.Message)" "WARNING"
+        }
+    }
 }
 
 function Handle-UnavailablePrimaryAdapter {
@@ -1958,6 +2013,7 @@ $Mutex = $null
 $MutexOwned = $false
 $LogInitialized = $false
 $MonitorStopEvent = $null
+$script:PrimaryModeEvent = $null
 
 # -------------------- MONITORING EXECUTION --------------------
 
@@ -2031,6 +2087,10 @@ try {
     if (-not (Set-InitialPrimaryMetric -RequiredMetric $RequiredMetric -MonitorStopEvent $MonitorStopEvent)) {
         return
     }
+
+    # Monitoring mode event initialization
+
+    Initialize-PrimaryModeEvent -Mode $Mode
 
     # Mode statistics initialization
 
@@ -2134,12 +2194,19 @@ finally {
             }
             finally {
                 try {
-                    if ($null -ne $MonitorStopEvent) {
-                        $MonitorStopEvent.Dispose()
+                    if ($null -ne $script:PrimaryModeEvent) {
+                        $script:PrimaryModeEvent.Dispose()
                     }
                 }
                 finally {
-                    $Mutex.ReleaseMutex()
+                    try {
+                        if ($null -ne $MonitorStopEvent) {
+                            $MonitorStopEvent.Dispose()
+                        }
+                    }
+                    finally {
+                        $Mutex.ReleaseMutex()
+                    }
                 }
             }
         }
