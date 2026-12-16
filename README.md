@@ -28,6 +28,9 @@ Windows may continue prioritizing your primary network adapter even when it lose
 - Administrator privileges for the Windows account that will use InternetFailover.
 - At least one physical network adapter.
 
+> [!NOTE]
+> Administrator privileges are required to modify the primary adapter's IPv4 interface metric and configure automatic startup at Windows sign-in.
+
 ## Quick Start
 
 1. Download `InternetFailover.bat` from the [latest release](https://github.com/ubel85/InternetFailover/releases/latest).
@@ -37,6 +40,9 @@ Windows may continue prioritizing your primary network adapter even when it lose
 5. Wait for the installation to complete.
 
 InternetFailover starts monitoring immediately after installation and automatically starts at Windows sign-in.
+
+> [!NOTE]
+> For automatic failover to work, a backup connection must already be available to Windows. For example, connect a USB modem or enable USB tethering on your smartphone.
 
 ## Usage
 
