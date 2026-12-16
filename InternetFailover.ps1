@@ -7,6 +7,7 @@
 param(
     [switch]$Install,
     [switch]$Uninstall,
+    [switch]$Status,
     [guid]$PrimaryAdapterGuid
 )
 
@@ -43,6 +44,7 @@ $TcpTimeout = 1500
 # Process synchronization
 $MutexName = "Global\InternetFailoverMutex"
 $StopEventName = "Global\InternetFailoverStopEvent"
+$PrimaryModeEventName = "Global\InternetFailoverPrimaryMode"
 
 # Installation
 $InstallDirectory = Join-Path $env:ProgramFiles "InternetFailover"
@@ -279,10 +281,14 @@ function Save-StatisticsIfDue {
 # Primary adapter
 
 function Get-PrimaryAdapter {
+    param(
+        [guid]$AdapterGuid = $PrimaryAdapterGuid
+    )
+
     try {
         return [System.Net.NetworkInformation.NetworkInterface]::GetAllNetworkInterfaces() |
             Where-Object {
-                [guid]$_.Id -eq $PrimaryAdapterGuid
+                [guid]$_.Id -eq $AdapterGuid
             } |
             Select-Object -First 1
     }
@@ -1235,6 +1241,72 @@ function Stop-LoadingAnimation {
     }
 }
 
+function Show-MonitoringStatus {
+    $Animation = Start-LoadingAnimation -Message "Checking monitoring status"
+
+    try {
+        $Monitoring = Get-MonitoringStatus
+
+        if ($Monitoring.State -ne "Not installed") {
+            $Version = Get-InstalledVersion
+            $Adapter = Get-MonitoringAdapterInfo -Task $Monitoring.Task
+        }
+    }
+    finally {
+        Stop-LoadingAnimation -Animation $Animation
+    }
+
+    if ($Monitoring.State -eq "Not installed") {
+        Write-Host "InternetFailover is not installed."
+        return
+    }
+
+    $ProcessId = "N/A"
+    $Mode = "N/A"
+    $SessionStart = "N/A"
+    $Runtime = "N/A"
+
+    if ($Monitoring.State -eq "Running") {
+        $Process = $Monitoring.MonitoringProcess
+        $ProcessId = $Process.ProcessId
+        $Mode = Get-MonitoringMode
+
+        if ($Process.CreationDate) {
+            $SessionStart = $Process.CreationDate.ToString("dd.MM.yyyy HH:mm:ss")
+            $Runtime = Format-Duration ((Get-Date) - $Process.CreationDate)
+        }
+    }
+
+    $StateColor = switch ($Monitoring.State) {
+        "Running" { "Green" }
+        "Stopped" { "Red" }
+        default   { "Yellow" }
+    }
+
+    $ModeColor = switch ($Mode) {
+        "PRIMARY" { "Green" }
+        "BACKUP"  { "Red" }
+        "Unknown" { "Yellow" }
+        default   { "Gray" }
+    }
+
+    Write-Host "Monitoring:       " -NoNewline
+    Write-Host $Monitoring.State -ForegroundColor $StateColor
+    Write-Host "Version:          $Version"
+    Write-Host "Process ID:       $ProcessId"
+    Write-Host "Mode:             " -NoNewline
+    Write-Host $Mode -ForegroundColor $ModeColor
+    Write-Host ""
+
+    Write-Host "Primary adapter:  $($Adapter.Name)"
+    Write-Host "IPv4 address:     $($Adapter.IPv4)"
+    Write-Host "Interface metric: $($Adapter.InterfaceMetric)"
+    Write-Host ""
+
+    Write-Host "Session started:  $SessionStart"
+    Write-Host "Runtime:          $Runtime"
+}
+
 # -------------------- MAINTENANCE FUNCTIONS -------------------
 
 # Administrator privileges
@@ -1371,6 +1443,140 @@ function Enter-MaintenanceMutex {
     catch {
         if ($Owned) { $OperationMutex.ReleaseMutex() }
         throw
+    }
+}
+
+# Monitoring status
+
+function Get-InstalledVersion {
+    try {
+        $Content = Get-Content -LiteralPath $InstalledScript `
+            -Raw -ErrorAction Stop
+
+        if ($Content -match '(?m)^\s*\$ScriptVersion\s*=\s*"([^"]+)"') {
+            return $Matches[1]
+        }
+    }
+    catch {
+        return "Unknown"
+    }
+
+    return "Unknown"
+}
+
+function Get-MonitoringProcess {
+    $EscapedPath = [regex]::Escape($InstalledScript)
+    $Pattern = '(?:^|\s)-File\s+"?' + $EscapedPath + '"?(?:\s|$)'
+
+    Get-CimInstance -ClassName Win32_Process `
+        -Filter "Name = 'powershell.exe'" `
+        -ErrorAction Stop |
+        Where-Object {
+            $_.CommandLine -match $Pattern -and
+            $_.CommandLine -match '(?:^|\s)-PrimaryAdapterGuid\s+'
+        }
+}
+
+function Get-MonitoringMode {
+    $ModeEvent = $null
+
+    try {
+        $ModeEvent = [System.Threading.EventWaitHandle]::OpenExisting(
+            $PrimaryModeEventName,
+            [System.Security.AccessControl.EventWaitHandleRights]::Synchronize
+        )
+
+        if ($ModeEvent.WaitOne(0)) {
+            return "PRIMARY"
+        }
+
+        return "BACKUP"
+    }
+    catch {
+        return "Unknown"
+    }
+    finally {
+        if ($null -ne $ModeEvent) {
+            $ModeEvent.Dispose()
+        }
+    }
+}
+
+function Get-MonitoringAdapterInfo {
+    param($Task)
+
+    $Info = [PSCustomObject]@{
+        Name            = "N/A"
+        IPv4            = "N/A"
+        InterfaceMetric = "N/A"
+    }
+
+    $AdapterGuid = Get-InstalledPrimaryAdapterGuid -Task $Task
+    if ($null -eq $AdapterGuid) { return $Info }
+
+    $Adapter = Get-PrimaryAdapter -AdapterGuid $AdapterGuid
+    if ($null -eq $Adapter) { return $Info }
+
+    $Info.Name = $Adapter.Name
+
+    $CurrentAdapter = Initialize-PrimaryAdapter -Adapter $Adapter
+    if ($null -eq $CurrentAdapter) { return $Info }
+
+    if ($CurrentAdapter.IPv4) {
+        $Info.IPv4 = $CurrentAdapter.IPv4
+    }
+
+    try {
+        $Info.InterfaceMetric = (
+            Get-NetIPInterface `
+                -InterfaceIndex $CurrentAdapter.InterfaceIndex `
+                -AddressFamily IPv4 `
+                -ErrorAction Stop
+        ).InterfaceMetric
+    }
+    catch {
+        # Keep unavailable metric as N/A.
+    }
+
+    return $Info
+}
+
+function Get-MonitoringStatus {
+    $State = "Unknown"
+    $Task = $null
+    $MonitoringProcess = $null
+    $ScriptInstalled = $false
+
+    try {
+        $Task = Get-ScheduledTask -TaskPath '\' -ErrorAction Stop |
+            Where-Object { $_.TaskName -eq $TaskName }
+
+        $MonitoringProcess = Get-MonitoringProcess
+
+        $ScriptInstalled = Test-Path -LiteralPath $InstalledScript `
+            -PathType Leaf -ErrorAction Stop
+
+        if (-not $Task -and -not $MonitoringProcess -and -not $ScriptInstalled) {
+            $State = "Not installed"
+        }
+        elseif ($Task -and $ScriptInstalled) {
+            if ($Task.State -eq "Running" -and $MonitoringProcess -and
+                @($MonitoringProcess).Count -eq 1) {
+                $State = "Running"
+            }
+            elseif ($Task.State -eq "Ready" -and -not $MonitoringProcess) {
+                $State = "Stopped"
+            }
+        }
+    }
+    catch {
+        $State = "Unknown"
+    }
+
+    return [PSCustomObject]@{
+        State             = $State
+        Task              = $Task
+        MonitoringProcess = $MonitoringProcess
     }
 }
 
@@ -1734,6 +1940,43 @@ function Set-InitialPrimaryMetric {
     }
 }
 
+function Initialize-PrimaryModeEvent {
+    param(
+        [ValidateSet("PRIMARY", "BACKUP")]
+        [string]$Mode
+    )
+
+    try {
+        $InitialState = ($Mode -eq "PRIMARY")
+        $CreatedNew = $false
+
+        $script:PrimaryModeEvent = [System.Threading.EventWaitHandle]::new(
+            $InitialState,
+            [System.Threading.EventResetMode]::ManualReset,
+            $PrimaryModeEventName,
+            [ref]$CreatedNew
+        )
+
+        # Synchronize an existing event with the current mode.
+        if (-not $CreatedNew) {
+            if ($InitialState) {
+                $null = $script:PrimaryModeEvent.Set()
+            }
+            else {
+                $null = $script:PrimaryModeEvent.Reset()
+            }
+        }
+    }
+    catch {
+        if ($null -ne $script:PrimaryModeEvent) {
+            $script:PrimaryModeEvent.Dispose()
+            $script:PrimaryModeEvent = $null
+        }
+
+        Write-Log "Failed to initialize monitoring mode event: $($_.Exception.Message)" "WARNING"
+    }
+}
+
 function Switch-MonitoringMode {
     param(
         [ValidateSet("PRIMARY", "BACKUP")]
@@ -1749,6 +1992,23 @@ function Switch-MonitoringMode {
     $script:FailureCount = 0
     $script:SuccessCount = 0
     $script:BackupMetricPending = $MetricPending
+
+    if ($null -ne $script:PrimaryModeEvent) {
+        try {
+            if ($NewMode -eq "PRIMARY") {
+                $null = $script:PrimaryModeEvent.Set()
+            }
+            else {
+                $null = $script:PrimaryModeEvent.Reset()
+            }
+        }
+        catch {
+            $script:PrimaryModeEvent.Dispose()
+            $script:PrimaryModeEvent = $null
+
+            Write-Log "Failed to update monitoring mode event: $($_.Exception.Message)" "WARNING"
+        }
+    }
 }
 
 function Handle-UnavailablePrimaryAdapter {
@@ -1916,9 +2176,14 @@ function Invoke-BackupMode {
 
 # -------------------- PARAMETER DISPATCH ----------------------
 
-if ($Install -and $Uninstall) {
+if (($Install -and $Uninstall) -or ($Status -and ($Install -or $Uninstall))) {
     Write-Host 'Specify only one maintenance parameter.' -ForegroundColor Red
     exit 1
+}
+
+if ($Status) {
+    Show-MonitoringStatus
+    exit 0
 }
 
 if ($Install -or $Uninstall) {
@@ -1958,6 +2223,7 @@ $Mutex = $null
 $MutexOwned = $false
 $LogInitialized = $false
 $MonitorStopEvent = $null
+$script:PrimaryModeEvent = $null
 
 # -------------------- MONITORING EXECUTION --------------------
 
@@ -2031,6 +2297,10 @@ try {
     if (-not (Set-InitialPrimaryMetric -RequiredMetric $RequiredMetric -MonitorStopEvent $MonitorStopEvent)) {
         return
     }
+
+    # Monitoring mode event initialization
+
+    Initialize-PrimaryModeEvent -Mode $Mode
 
     # Mode statistics initialization
 
@@ -2134,12 +2404,19 @@ finally {
             }
             finally {
                 try {
-                    if ($null -ne $MonitorStopEvent) {
-                        $MonitorStopEvent.Dispose()
+                    if ($null -ne $script:PrimaryModeEvent) {
+                        $script:PrimaryModeEvent.Dispose()
                     }
                 }
                 finally {
-                    $Mutex.ReleaseMutex()
+                    try {
+                        if ($null -ne $MonitorStopEvent) {
+                            $MonitorStopEvent.Dispose()
+                        }
+                    }
+                    finally {
+                        $Mutex.ReleaseMutex()
+                    }
                 }
             }
         }
