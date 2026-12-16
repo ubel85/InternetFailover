@@ -49,13 +49,15 @@ Run the `InternetFailover.bat` launcher to open the interactive menu:
 
 [1] Install
 [2] Uninstall
-[3] Open logs
+[3] Monitoring status
+[4] Open logs
 [0] Exit
 ```
 
 - `[1] Install` — installs or reinstalls the utility and prompts you to select the primary network adapter.
 - `[2] Uninstall` — stops background monitoring and removes the utility from your system.
-- `[3] Open logs` — opens the directory containing event logs and session statistics.
+- `[3] Monitoring status` — displays the monitoring state, installed version, process ID, current mode, primary adapter details, and session runtime.
+- `[4] Open logs` — opens the directory containing event logs and session statistics.
 - `[0] Exit` — closes the launcher.
 
 Once installed, InternetFailover runs automatically in the background, so you do not need to keep the launcher open.
@@ -126,7 +128,7 @@ Both logs and statistics are stored in:
 
 Logs and statistics from the current and previous monitoring sessions are retained.
 
-This directory can be accessed directly by selecting `[3] Open logs` from the launcher menu.
+This directory can be accessed directly by selecting `[4] Open logs` from the launcher menu.
 
 ## Uninstallation
 
@@ -167,7 +169,7 @@ No manual cleanup is required.
 | Toast notifications are not displayed | Check Windows notification settings for InternetFailover. |
 | Monitoring does not start automatically | Check that the InternetFailover scheduled task exists and is enabled. |
 
-For further diagnostics, review the logs and session statistics by selecting `[3] Open logs` from the launcher menu.
+For further diagnostics, review the logs and session statistics by selecting `[4] Open logs` from the launcher menu.
 
 ## Build from Source
 

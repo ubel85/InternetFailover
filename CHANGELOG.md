@@ -4,6 +4,10 @@ All notable changes to InternetFailover will be documented in this file.
 
 ## [Unreleased]
 
+### Added
+
+- Added a monitoring status option to the launcher to display the monitoring state, installed version, process ID, current mode, primary adapter details, and session runtime.
+
 ### Changed
 
 - Switched internet connectivity checks from ICMP to TCP on port `443`.
