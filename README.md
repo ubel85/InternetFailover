@@ -19,6 +19,7 @@ Windows may continue prioritizing your primary network adapter even when it lose
 - Background monitoring with automatic startup at Windows sign-in.
 - Native Windows toast notifications.
 - Event logging and session statistics.
+- Monitoring status and manual restart through the interactive launcher.
 - Single-file distribution with interactive installation and uninstallation.
 
 ## Requirements
@@ -58,6 +59,8 @@ Run the `InternetFailover.bat` launcher to open the interactive menu:
 [3] Monitoring status
 [4] Open logs
 [0] Exit
+
+[R] Restart monitoring
 ```
 
 - `[1] Install` — installs or reinstalls the utility and prompts you to select the primary network adapter.
@@ -65,6 +68,10 @@ Run the `InternetFailover.bat` launcher to open the interactive menu:
 - `[3] Monitoring status` — displays the monitoring state, installed version, process ID, current mode, primary adapter details, and session runtime.
 - `[4] Open logs` — opens the directory containing event logs and session statistics.
 - `[0] Exit` — closes the launcher.
+- `[R] Restart monitoring` — starts or restarts monitoring without reinstalling the utility.
+
+> [!NOTE]
+> Immediately after installation or restart, the monitoring mode may temporarily appear as `Unknown` while initialization is in progress. Wait a few seconds and check the status again.
 
 Once installed, InternetFailover runs automatically in the background, so you do not need to keep the launcher open.
 
@@ -168,14 +175,15 @@ No manual cleanup is required.
 | Windows security warning | Verify that the file was downloaded from the official GitHub repository. |
 | Installation fails | Check administrator privileges and console error messages. |
 | Primary adapter is not listed | Ensure the adapter is physical and recognized by Windows. |
-| Failover does not occur | Check whether monitoring is running and allow sufficient time for connectivity checks. |
+| Failover does not occur | Check `[3] Monitoring status` and allow sufficient time for connectivity checks. |
 | Backup connection does not work | Verify backup connectivity independently. |
 | Unexpected failover | Check primary connectivity and ensure outbound TCP connections on port `443` to the test hosts are allowed. |
 | Failback does not occur | Check primary adapter availability, IPv4 address, and TCP connectivity to the test hosts on port `443`. Allow sufficient time for connectivity checks. |
 | Toast notifications are not displayed | Check Windows notification settings for InternetFailover. |
+| Monitoring has stopped | Select `[R] Restart monitoring` to resume monitoring. |
 | Monitoring does not start automatically | Check that the InternetFailover scheduled task exists and is enabled. |
 
-For further diagnostics, review the logs and session statistics by selecting `[4] Open logs` from the launcher menu.
+For further diagnostics, check `[3] Monitoring status` and review the logs and session statistics by selecting `[4] Open logs` from the launcher menu.
 
 ## Build from Source
 
