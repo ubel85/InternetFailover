@@ -8,6 +8,7 @@ param(
     [switch]$Install,
     [switch]$Uninstall,
     [switch]$Status,
+    [switch]$Restart,
     [guid]$PrimaryAdapterGuid
 )
 
@@ -1368,7 +1369,7 @@ function Start-FailoverTask {
     } until ($Task.State -eq 'Running' -or (Get-Date) -ge $Deadline)
 
     if ($Task.State -ne 'Running') {
-        throw 'Installation files and task were created, but the monitoring task did not enter Running state.'
+        throw 'The monitoring task did not enter the Running state.'
     }
 }
 
@@ -1580,7 +1581,7 @@ function Get-MonitoringStatus {
     }
 }
 
-# Installation and uninstallation
+# Installation, uninstallation and restart
 
 function Reset-ConsoleView {
     Clear-Host
@@ -1782,6 +1783,52 @@ function Uninstall-InternetFailover {
         if ($Owned) { $OperationMutex.ReleaseMutex() }
         if ($null -ne $OperationMutex) { $OperationMutex.Dispose() }
     }
+}
+
+function Restart-InternetFailover {
+    $ErrorActionPreference = 'Stop'
+
+    if (-not (Test-Administrator)) {
+        throw 'Run PowerShell as administrator under the Windows account that will use InternetFailover.'
+    }
+
+    $OperationMutex = $null
+    $Owned = $false
+    $Animation = Start-LoadingAnimation -Message "Restarting monitoring"
+
+    try {
+        $ExistingTask = Get-ScheduledTask -TaskPath '\' -ErrorAction Stop |
+            Where-Object { $_.TaskName -eq $TaskName }
+
+        $ScriptInstalled = Test-Path -LiteralPath $InstalledScript -PathType Leaf
+
+        if ($ExistingTask -or $ScriptInstalled) {
+            if (-not $ExistingTask -or -not $ScriptInstalled) {
+                throw 'InternetFailover installation is incomplete. Please reinstall.'
+            }
+
+            try {
+                $OperationMutex = [System.Threading.Mutex]::new($false, $MutexName)
+                $Owned = Enter-MaintenanceMutex -OperationMutex $OperationMutex -ExistingTask $ExistingTask
+            }
+            finally {
+                if ($Owned) { $OperationMutex.ReleaseMutex() }
+                if ($null -ne $OperationMutex) { $OperationMutex.Dispose() }
+            }
+
+            Start-FailoverTask
+        }
+    }
+    finally {
+        Stop-LoadingAnimation -Animation $Animation
+    }
+
+    if (-not $ExistingTask -and -not $ScriptInstalled) {
+        Write-Host 'InternetFailover is not installed.'
+        return
+    }
+
+    Write-Host 'Monitoring task started.' -ForegroundColor Green
 }
 
 # -------------------- MONITORING FUNCTIONS --------------------
@@ -2176,7 +2223,7 @@ function Invoke-BackupMode {
 
 # -------------------- PARAMETER DISPATCH ----------------------
 
-if (($Install -and $Uninstall) -or ($Status -and ($Install -or $Uninstall))) {
+if (@($Install, $Uninstall, $Status, $Restart).Where({ $_ }).Count -gt 1) {
     Write-Host 'Specify only one maintenance parameter.' -ForegroundColor Red
     exit 1
 }
@@ -2184,6 +2231,17 @@ if (($Install -and $Uninstall) -or ($Status -and ($Install -or $Uninstall))) {
 if ($Status) {
     Show-MonitoringStatus
     exit 0
+}
+
+if ($Restart) {
+    try {
+        Restart-InternetFailover
+        exit 0
+    }
+    catch {
+        Write-Host "Restart failed: $($_.Exception.Message)" -ForegroundColor Red
+        exit 1
+    }
 }
 
 if ($Install -or $Uninstall) {
