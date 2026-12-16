@@ -1242,15 +1242,24 @@ function Stop-LoadingAnimation {
 }
 
 function Show-MonitoringStatus {
-    $Monitoring = Get-MonitoringStatus
+    $Animation = Start-LoadingAnimation -Message "Checking monitoring status"
+
+    try {
+        $Monitoring = Get-MonitoringStatus
+
+        if ($Monitoring.State -ne "Not installed") {
+            $Version = Get-InstalledVersion
+            $Adapter = Get-MonitoringAdapterInfo -Task $Monitoring.Task
+        }
+    }
+    finally {
+        Stop-LoadingAnimation -Animation $Animation
+    }
 
     if ($Monitoring.State -eq "Not installed") {
         Write-Host "InternetFailover is not installed."
         return
     }
-
-    $Version = Get-InstalledVersion
-    $Adapter = Get-MonitoringAdapterInfo -Task $Monitoring.Task
 
     $ProcessId = "N/A"
     $Mode = "N/A"
