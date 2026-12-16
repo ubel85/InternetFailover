@@ -7,6 +7,7 @@ All notable changes to InternetFailover will be documented in this file.
 ### Added
 
 - Added a monitoring status option to the launcher to display the monitoring state, installed version, process ID, current mode, primary adapter details, and session runtime.
+- Added a restart monitoring option to the launcher to start or restart monitoring without reinstalling the utility.
 
 ### Changed
 
