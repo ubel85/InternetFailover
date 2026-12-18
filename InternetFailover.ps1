@@ -9,6 +9,7 @@ param(
     [switch]$Uninstall,
     [switch]$Status,
     [switch]$Restart,
+    [switch]$Config,
     [guid]$PrimaryAdapterGuid
 )
 
@@ -26,21 +27,72 @@ $AppID = "InternetFailover"
 $PrimaryMetric = 1
 $BackupMetric = 9999
 
-$TestHosts = @(
-    "1.1.1.1",
-    "8.8.8.8"
-)
+# Config
+$ConfigDefinitions = [ordered]@{
+    TestHosts = @{
+        Default = @('1.1.1.1', '8.8.8.8')
+        Type = 'IPv4List'
+        MinCount = 1
+        MaxCount = 3
+        Unique = $true
+        Description = 'IPv4 addresses for TCP connectivity checks'
+        Allowed = '1-3 unique IPv4 addresses'
+    }
+    TcpPort = @{
+        Default = 443
+        Type = 'Integer'
+        Min = 1
+        Max = 65535
+        Description = 'TCP connection port'
+        Allowed = '1-65535'
+    }
+    TcpTimeout = @{
+        Default = 1500
+        Type = 'Integer'
+        Min = 500
+        Max = 5000
+        Description = 'TCP connection timeout in milliseconds'
+        Allowed = '500-5000'
+    }
+    PrimaryCheckInterval = @{
+        Default = 10
+        Type = 'Integer'
+        Min = 5
+        Max = 120
+        Description = 'Check interval in PRIMARY mode (seconds)'
+        Allowed = '5-120'
+    }
+    BackupCheckInterval = @{
+        Default = 60
+        Type = 'Integer'
+        Min = 5
+        Max = 120
+        Description = 'Check interval in BACKUP mode (seconds)'
+        Allowed = '5-120'
+    }
+    FailureThreshold = @{
+        Default = 3
+        Type = 'Integer'
+        Min = 1
+        Max = 5
+        Description = 'Consecutive failures before switching to BACKUP'
+        Allowed = '1-5'
+    }
+    SuccessThreshold = @{
+        Default = 2
+        Type = 'Integer'
+        Min = 1
+        Max = 5
+        Description = 'Consecutive successes before returning to PRIMARY'
+        Allowed = '1-5'
+    }
+}
 
-# Monitoring
-$FailureThreshold = 3
-$SuccessThreshold = 2
+foreach ($name in $ConfigDefinitions.Keys) {
+    Set-Variable -Name $name -Value $ConfigDefinitions[$name].Default -Scope Script
+}
 
-$PrimaryCheckInterval = 10
-$BackupCheckInterval = 60
 $AdapterRetryInterval = 5
-
-$TcpPort = 443
-$TcpTimeout = 1500
 
 # Process synchronization
 $MutexName = "Global\InternetFailoverMutex"
@@ -50,6 +102,7 @@ $PrimaryModeEventName = "Global\InternetFailoverPrimaryMode"
 # Installation
 $InstallDirectory = Join-Path $env:ProgramFiles "InternetFailover"
 $InstalledScript = Join-Path $InstallDirectory "InternetFailover.ps1"
+$ConfigFilePath = Join-Path $InstallDirectory "config.psd1"
 $TaskName = "InternetFailover"
 
 # Registration
@@ -114,6 +167,59 @@ $script:TcpRequestCount = 0
 
 # Statistics persistence
 $script:LastStatisticsSave = $null
+
+# -------------------- CONFIG FUNCTIONS ------------------------
+
+function Ensure-ConfigFile {
+    if (Test-Path -LiteralPath $ConfigFilePath -PathType Leaf) {
+        return $true
+    }
+
+    try {
+        $lines = @(
+            '# InternetFailover configuration'
+            '#'
+            '# Uncomment a setting to override its default.'
+            '# Comment it out to restore its default.'
+            '# Delete this file or leave @{} to restore all defaults.'
+            '# Restart monitoring to apply changes.'
+            ''
+            '@{'
+        )
+
+        foreach ($name in $ConfigDefinitions.Keys) {
+            $definition = $ConfigDefinitions[$name]
+
+            if ($definition.Type -eq 'IPv4List') {
+                $defaultText = $definition.Default -join ', '
+                $values = foreach ($address in $definition.Default) {
+                    "'$address'"
+                }
+                $assignment = "@(" + ($values -join ', ') + ")"
+            }
+            else {
+                $defaultText = [string]$definition.Default
+                $assignment = $defaultText
+            }
+
+            $lines += "    # $($definition.Description)"
+            $lines += "    # Default: $defaultText | Allowed: $($definition.Allowed)"
+            $lines += "    # $name = $assignment"
+            $lines += ''
+        }
+
+        $lines += '}'
+        $content = ($lines -join "`r`n") + "`r`n"
+        $encoding = New-Object System.Text.UTF8Encoding -ArgumentList $true
+        [System.IO.File]::WriteAllText($ConfigFilePath, $content, $encoding)
+
+        return $true
+    }
+    catch {
+        Write-Warning "Could not create config file '$ConfigFilePath': $($_.Exception.Message)"
+        return $false
+    }
+}
 
 # -------------------- STORAGE FUNCTIONS -----------------------
 
@@ -1651,6 +1757,7 @@ function Install-InternetFailover {
 
             [IO.Directory]::CreateDirectory($InstallDirectory) | Out-Null
             [IO.Directory]::CreateDirectory($DataDirectory) | Out-Null
+            [void](Ensure-ConfigFile)
             if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($InstalledScript)) {
                 Copy-Item -LiteralPath $PSCommandPath -Destination $InstalledScript -Force -ErrorAction Stop
             }
@@ -2230,6 +2337,27 @@ if ($Restart) {
     catch {
         Write-Host "Restart failed: $($_.Exception.Message)" -ForegroundColor Red
         exit 1
+    }
+}
+
+if ($Config) {
+    if (-not (Test-Path -LiteralPath $InstalledScript -PathType Leaf)) {
+        Write-Host 'InternetFailover is not installed.' -ForegroundColor Yellow
+        exit 2
+    }
+
+    if (-not (Ensure-ConfigFile)) {
+        exit 2
+    }
+
+    try {
+        Start-Process -FilePath 'notepad.exe' `
+            -ArgumentList ('"{0}"' -f $ConfigFilePath)
+        exit 0
+    }
+    catch {
+        Write-Warning "Could not open config file: $($_.Exception.Message)"
+        exit 2
     }
 }
 

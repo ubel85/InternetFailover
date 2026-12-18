@@ -24,6 +24,7 @@ echo [4] Open logs
 echo [0] Exit
 echo.
 echo [R] Restart monitoring
+echo [C] Config
 echo.
 
 set "OPTION="
@@ -35,6 +36,7 @@ if "%OPTION%"=="3" goto status
 if "%OPTION%"=="4" goto logs
 if "%OPTION%"=="0" exit /b 0
 if /i "%OPTION%"=="R" goto restart
+if /i "%OPTION%"=="C" goto config
 
 goto menu
 
@@ -52,6 +54,10 @@ goto run
 
 :restart
 set "ACTION=-Restart"
+goto run
+
+:config
+set "ACTION=-Config"
 goto run
 
 :logs
@@ -76,6 +82,7 @@ powershell.exe -NoProfile -Command "$tmpPs1 = Join-Path ([IO.Path]::GetTempPath(
 set "EXIT_CODE=%ERRORLEVEL%"
 
 if "%EXIT_CODE%"=="2" goto menu
+if /i "%ACTION%"=="-Config" goto menu
 
 if not "%EXIT_CODE%"=="0" (
     echo.
