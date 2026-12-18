@@ -14,6 +14,7 @@ Windows may continue prioritizing your primary network adapter even when it lose
 ## Features
 
 - Automatic internet connection failover and failback.
+- Optional configuration of connectivity checks and failover timing.
 - Ethernet and Wi-Fi support with guided primary adapter selection.
 - Automatic detection of primary adapter availability and IPv4 address changes.
 - Background monitoring with automatic startup at Windows sign-in.
@@ -61,6 +62,7 @@ Run the `InternetFailover.bat` launcher to open the interactive menu:
 [0] Exit
 
 [R] Restart monitoring
+[C] Config
 ```
 
 - `[1] Install` — installs or reinstalls the utility and prompts you to select the primary network adapter.
@@ -69,6 +71,7 @@ Run the `InternetFailover.bat` launcher to open the interactive menu:
 - `[4] Open logs` — opens the directory containing event logs and session statistics.
 - `[0] Exit` — closes the launcher.
 - `[R] Restart monitoring` — starts or restarts monitoring without reinstalling the utility.
+- `[C] Config` — opens the configuration file in Notepad.
 
 > [!NOTE]
 > Immediately after installation or restart, the monitoring mode may temporarily appear as `Unknown` while initialization is in progress. Wait a few seconds and check the status again.
@@ -77,13 +80,35 @@ Once installed, InternetFailover runs automatically in the background, so you do
 
 To change the primary network adapter later, run the launcher again and select `[1] Install`. Automatic metric assignment is restored for the previous adapter.
 
+### Configuration
+
+The configuration file is located at `%ProgramFiles%\InternetFailover\config.psd1`. Select `[C] Config` to edit it in Notepad.
+
+> [!NOTE]
+> The configuration file is created during installation. If it is missing, select `[C] Config` to recreate it.
+
+| Setting | Default | Allowed values |
+|---|---|---|
+| `TestHosts` | `1.1.1.1`, `8.8.8.8` | 1–3 unique IPv4 addresses |
+| `TcpPort` | `443` | 1–65535 |
+| `TcpTimeout` | 1500 ms | 500–5000 ms |
+| `PrimaryCheckInterval` | 10 s | 5–120 s |
+| `BackupCheckInterval` | 60 s | 5–120 s |
+| `FailureThreshold` | 3 | 1–5 |
+| `SuccessThreshold` | 2 | 1–5 |
+
+Uncomment a setting to override its default. Comment it out to restore the default. Delete the file or leave an empty `@{}` to reset all settings.
+
+> [!IMPORTANT]
+> Save `config.psd1`, then select `[R] Restart monitoring` to apply the changes.
+
 ## How It Works
 
 InternetFailover monitors the selected primary network adapter and manages its IPv4 interface metric to control network connection priority in Windows.
 
 ### Connectivity Monitoring
 
-InternetFailover checks internet connectivity by attempting to establish a TCP connection to `1.1.1.1` and, if that fails, `8.8.8.8` on port `443` through the primary network adapter. A check is considered successful if a connection to either host is established.
+InternetFailover checks connectivity by attempting a TCP connection to each address in `TestHosts` on `TcpPort`, using `TcpTimeout`. A check succeeds if a connection to any configured address is established. The defaults are `1.1.1.1`, `8.8.8.8`, port `443`, and timeout `1500 ms`.
 
 The primary adapter is identified by its GUID, and its IPv4 address and interface index are automatically refreshed during monitoring.
 
@@ -92,13 +117,13 @@ The primary adapter is identified by its GUID, and its IPv4 address and interfac
 | Parameter | PRIMARY | BACKUP |
 |---|---:|---:|
 | Primary adapter metric | 1 | 9999 |
-| Check interval | 10 seconds | 60 seconds |
-| Consecutive checks required to switch | 3 failed | 2 successful |
+| Check interval (default) | 10 seconds | 60 seconds |
+| Consecutive checks required (default) | 3 failures | 2 successes |
 
 ### Failover and Failback
 
-- **Failover** — after three consecutive failed checks, InternetFailover increases the primary adapter's metric, allowing Windows to prioritize an available backup connection.
-- **Failback** — after two consecutive successful checks in BACKUP mode, InternetFailover lowers the primary adapter's metric, restoring its priority.
+- **Failover** — after the configured number of consecutive failed checks, InternetFailover increases the primary adapter's metric, allowing Windows to prioritize an available backup connection.
+- **Failback** — after the configured number of consecutive successful checks in BACKUP mode, InternetFailover lowers the primary adapter's metric, restoring its priority.
 
 InternetFailover modifies only the primary adapter's IPv4 interface metric. Backup connections are managed by Windows and are not independently monitored by the utility.
 
@@ -163,7 +188,7 @@ No manual cleanup is required.
 ## Limitations
 
 - Only IPv4 is supported.
-- Connectivity checks require outbound TCP connections on port `443` to at least one of the test hosts (`1.1.1.1` or `8.8.8.8`). Blocking both endpoints may cause unnecessary failover even when internet access is available.
+- Connectivity checks require outbound TCP connections to at least one configured `TestHosts` address on `TcpPort`. If all configured hosts are blocked or unreachable, InternetFailover may switch to BACKUP unnecessarily.
 - Only physical network adapters can be selected as the primary adapter.
 - InternetFailover manages only the primary network adapter and does not monitor or configure backup connections.
 - Failover and failback are not instantaneous and depend on monitoring intervals and connectivity check thresholds.
@@ -177,8 +202,10 @@ No manual cleanup is required.
 | Primary adapter is not listed | Ensure the adapter is physical and recognized by Windows. |
 | Failover does not occur | Check `[3] Monitoring status` and allow sufficient time for connectivity checks. |
 | Backup connection does not work | Verify backup connectivity independently. |
-| Unexpected failover | Check primary connectivity and ensure outbound TCP connections on port `443` to the test hosts are allowed. |
-| Failback does not occur | Check primary adapter availability, IPv4 address, and TCP connectivity to the test hosts on port `443`. Allow sufficient time for connectivity checks. |
+| Unexpected failover | Check primary connectivity and confirm the configured test hosts are reachable on the configured TCP port. |
+| Failback does not occur | Check primary adapter availability, IPv4 address, and connectivity to the configured test hosts and port. Allow for the configured intervals and success threshold. |
+| Configuration changes are not applied | Save `config.psd1` and select `[R] Restart monitoring`. Check the logs for the configuration source and effective values. |
+| Configuration warning appears in the logs | Invalid settings use their defaults, unknown keys are ignored, and malformed or unreadable files cause all settings to use defaults. Check the Configuration table for allowed values. |
 | Toast notifications are not displayed | Check Windows notification settings for InternetFailover. |
 | Monitoring has stopped | Select `[R] Restart monitoring` to resume monitoring. |
 | Monitoring does not start automatically | Check that the InternetFailover scheduled task exists and is enabled. |

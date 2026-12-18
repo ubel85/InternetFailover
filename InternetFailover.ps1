@@ -9,6 +9,7 @@ param(
     [switch]$Uninstall,
     [switch]$Status,
     [switch]$Restart,
+    [switch]$Config,
     [guid]$PrimaryAdapterGuid
 )
 
@@ -26,21 +27,72 @@ $AppID = "InternetFailover"
 $PrimaryMetric = 1
 $BackupMetric = 9999
 
-$TestHosts = @(
-    "1.1.1.1",
-    "8.8.8.8"
-)
+# Config
+$ConfigDefinitions = [ordered]@{
+    TestHosts = @{
+        Default = @('1.1.1.1', '8.8.8.8')
+        Type = 'IPv4List'
+        MinCount = 1
+        MaxCount = 3
+        Unique = $true
+        Description = 'IPv4 addresses for TCP connectivity checks'
+        Allowed = '1-3 unique IPv4 addresses'
+    }
+    TcpPort = @{
+        Default = 443
+        Type = 'Integer'
+        Min = 1
+        Max = 65535
+        Description = 'TCP connection port'
+        Allowed = '1-65535'
+    }
+    TcpTimeout = @{
+        Default = 1500
+        Type = 'Integer'
+        Min = 500
+        Max = 5000
+        Description = 'TCP connection timeout in milliseconds'
+        Allowed = '500-5000'
+    }
+    PrimaryCheckInterval = @{
+        Default = 10
+        Type = 'Integer'
+        Min = 5
+        Max = 120
+        Description = 'Check interval in PRIMARY mode (seconds)'
+        Allowed = '5-120'
+    }
+    BackupCheckInterval = @{
+        Default = 60
+        Type = 'Integer'
+        Min = 5
+        Max = 120
+        Description = 'Check interval in BACKUP mode (seconds)'
+        Allowed = '5-120'
+    }
+    FailureThreshold = @{
+        Default = 3
+        Type = 'Integer'
+        Min = 1
+        Max = 5
+        Description = 'Consecutive failures before switching to BACKUP'
+        Allowed = '1-5'
+    }
+    SuccessThreshold = @{
+        Default = 2
+        Type = 'Integer'
+        Min = 1
+        Max = 5
+        Description = 'Consecutive successes before returning to PRIMARY'
+        Allowed = '1-5'
+    }
+}
 
-# Monitoring
-$FailureThreshold = 3
-$SuccessThreshold = 2
+foreach ($name in $ConfigDefinitions.Keys) {
+    Set-Variable -Name $name -Value $ConfigDefinitions[$name].Default -Scope Script
+}
 
-$PrimaryCheckInterval = 10
-$BackupCheckInterval = 60
 $AdapterRetryInterval = 5
-
-$TcpPort = 443
-$TcpTimeout = 1500
 
 # Process synchronization
 $MutexName = "Global\InternetFailoverMutex"
@@ -50,6 +102,7 @@ $PrimaryModeEventName = "Global\InternetFailoverPrimaryMode"
 # Installation
 $InstallDirectory = Join-Path $env:ProgramFiles "InternetFailover"
 $InstalledScript = Join-Path $InstallDirectory "InternetFailover.ps1"
+$ConfigFilePath = Join-Path $InstallDirectory "config.psd1"
 $TaskName = "InternetFailover"
 
 # Registration
@@ -114,6 +167,228 @@ $script:TcpRequestCount = 0
 
 # Statistics persistence
 $script:LastStatisticsSave = $null
+
+# -------------------- CONFIG FUNCTIONS ------------------------
+
+function Test-ConfigIPv4Address {
+    param(
+        [object]$Value
+    )
+
+    if ($Value -isnot [string]) {
+        return $false
+    }
+
+    if ($Value -notmatch '^(?<A>0|[1-9][0-9]{0,2})\.(?<B>0|[1-9][0-9]{0,2})\.(?<C>0|[1-9][0-9]{0,2})\.(?<D>0|[1-9][0-9]{0,2})$') {
+        return $false
+    }
+
+    $Octets = @(
+        [int]$Matches.A
+        [int]$Matches.B
+        [int]$Matches.C
+        [int]$Matches.D
+    )
+
+    if ($Octets | Where-Object { $_ -gt 255 }) {
+        return $false
+    }
+
+    if ($Value -eq '0.0.0.0' -or
+        $Octets[0] -eq 127 -or
+        ($Octets[0] -ge 224 -and $Octets[0] -le 239) -or
+        $Value -eq '255.255.255.255') {
+        return $false
+    }
+
+    return $true
+}
+
+function Test-ConfigIPv4List {
+    param(
+        [object]$Value,
+        [hashtable]$Definition
+    )
+
+    if ($Value -isnot [array]) {
+        return $false
+    }
+
+    if ($Value.Count -lt $Definition.MinCount -or
+        $Value.Count -gt $Definition.MaxCount) {
+        return $false
+    }
+
+    foreach ($Address in $Value) {
+        if (-not (Test-ConfigIPv4Address -Value $Address)) {
+            return $false
+        }
+    }
+
+    if ($Definition.Unique) {
+        $UniqueAddresses = @($Value | Select-Object -Unique)
+        if ($UniqueAddresses.Count -ne $Value.Count) {
+            return $false
+        }
+    }
+
+    return $true
+}
+
+function Test-ConfigIntegerValue {
+    param(
+        [object]$Value,
+        [hashtable]$Definition
+    )
+
+    if ($Value -isnot [byte] -and
+        $Value -isnot [sbyte] -and
+        $Value -isnot [int16] -and
+        $Value -isnot [uint16] -and
+        $Value -isnot [int32] -and
+        $Value -isnot [uint32] -and
+        $Value -isnot [int64] -and
+        $Value -isnot [uint64]) {
+        return $false
+    }
+
+    if ($Value -lt $Definition.Min -or
+        $Value -gt $Definition.Max) {
+        return $false
+    }
+
+    return $true
+}
+
+function Import-ConfigSettings {
+    $ConfigSource = 'defaults (config.psd1 missing)'
+    $LoadedConfig = $null
+
+    if (Test-Path -LiteralPath $ConfigFilePath -PathType Leaf) {
+        try {
+            $LoadedConfig = Import-PowerShellDataFile `
+                -Path $ConfigFilePath `
+                -ErrorAction Stop
+
+            if ($LoadedConfig -isnot [System.Collections.IDictionary]) {
+                throw 'The configuration root must be a hashtable.'
+            }
+
+            $ConfigSource = 'config.psd1'
+        }
+        catch {
+            Write-Log "Could not read config file; using all defaults. $($_.Exception.Message)" "WARNING"
+            $LoadedConfig = $null
+            $ConfigSource = 'defaults (invalid config.psd1)'
+        }
+    }
+
+    if ($null -ne $LoadedConfig) {
+        foreach ($Name in $LoadedConfig.Keys) {
+            if (-not $ConfigDefinitions.Contains($Name)) {
+                Write-Log "Unknown configuration key '$Name'; ignoring it." "WARNING"
+            }
+        }
+
+        foreach ($Name in $ConfigDefinitions.Keys) {
+            if (-not $LoadedConfig.Contains($Name)) {
+                continue
+            }
+
+            $Definition = $ConfigDefinitions[$Name]
+            $Value = $LoadedConfig[$Name]
+
+            if ($Definition.Type -eq 'Integer') {
+                $IsValid = Test-ConfigIntegerValue `
+                    -Value $Value `
+                    -Definition $Definition
+            }
+            else {
+                $IsValid = Test-ConfigIPv4List `
+                    -Value $Value `
+                    -Definition $Definition
+            }
+
+            if (-not $IsValid) {
+                if ($Definition.Type -eq 'IPv4List') {
+                    $DefaultText = $Definition.Default -join ', '
+                }
+                else {
+                    $DefaultText = [string]$Definition.Default
+                }
+
+                Write-Log "Invalid value for '$Name'; using default $DefaultText." "WARNING"
+                continue
+            }
+
+            Set-Variable -Name $Name -Value $Value -Scope Script
+        }
+    }
+
+    Write-Log "Configuration source: $ConfigSource"
+
+    foreach ($Name in $ConfigDefinitions.Keys) {
+        $Definition = $ConfigDefinitions[$Name]
+        $EffectiveValue = (Get-Variable -Name $Name -Scope Script).Value
+
+        if ($Definition.Type -eq 'IPv4List') {
+            $EffectiveValue = @($EffectiveValue) -join ', '
+        }
+
+        Write-Log "Effective configuration: ${Name}=$EffectiveValue"
+    }
+}
+
+function Ensure-ConfigFile {
+    if (Test-Path -LiteralPath $ConfigFilePath -PathType Leaf) {
+        return $true
+    }
+
+    try {
+        $lines = @(
+            '# InternetFailover configuration'
+            '#'
+            '# Uncomment a setting to override its default.'
+            '# Comment it out to restore its default.'
+            '# Delete this file or leave @{} to restore all defaults.'
+            '# Restart monitoring to apply changes.'
+            ''
+            '@{'
+        )
+
+        foreach ($name in $ConfigDefinitions.Keys) {
+            $definition = $ConfigDefinitions[$name]
+
+            if ($definition.Type -eq 'IPv4List') {
+                $defaultText = $definition.Default -join ', '
+                $values = foreach ($address in $definition.Default) {
+                    "'$address'"
+                }
+                $assignment = "@(" + ($values -join ', ') + ")"
+            }
+            else {
+                $defaultText = [string]$definition.Default
+                $assignment = $defaultText
+            }
+
+            $lines += "    # $($definition.Description)"
+            $lines += "    # Default: $defaultText | Allowed: $($definition.Allowed)"
+            $lines += "    # $name = $assignment"
+            $lines += ''
+        }
+
+        $lines += '}'
+        $content = ($lines -join "`r`n") + "`r`n"
+        $encoding = New-Object System.Text.UTF8Encoding -ArgumentList $true
+        [System.IO.File]::WriteAllText($ConfigFilePath, $content, $encoding)
+
+        return $true
+    }
+    catch {
+        Write-Warning "Could not create config file '$ConfigFilePath': $($_.Exception.Message)"
+        return $false
+    }
+}
 
 # -------------------- STORAGE FUNCTIONS -----------------------
 
@@ -1651,6 +1926,7 @@ function Install-InternetFailover {
 
             [IO.Directory]::CreateDirectory($InstallDirectory) | Out-Null
             [IO.Directory]::CreateDirectory($DataDirectory) | Out-Null
+            [void](Ensure-ConfigFile)
             if ([IO.Path]::GetFullPath($PSCommandPath) -ne [IO.Path]::GetFullPath($InstalledScript)) {
                 Copy-Item -LiteralPath $PSCommandPath -Destination $InstalledScript -Force -ErrorAction Stop
             }
@@ -2233,6 +2509,27 @@ if ($Restart) {
     }
 }
 
+if ($Config) {
+    if (-not (Test-Path -LiteralPath $InstalledScript -PathType Leaf)) {
+        Write-Host 'InternetFailover is not installed.' -ForegroundColor Yellow
+        exit 2
+    }
+
+    if (-not (Ensure-ConfigFile)) {
+        exit 2
+    }
+
+    try {
+        Start-Process -FilePath 'notepad.exe' `
+            -ArgumentList ('"{0}"' -f $ConfigFilePath)
+        exit 0
+    }
+    catch {
+        Write-Warning "Could not open config file: $($_.Exception.Message)"
+        exit 2
+    }
+}
+
 if ($Install -or $Uninstall) {
     $Operation = if ($Install) { 'Installation' } else { 'Uninstallation' }
     try {
@@ -2298,6 +2595,8 @@ try {
     }
 
     $LogInitialized = $true
+
+    Import-ConfigSettings
 
     $script:StartTime = Get-Date
 
