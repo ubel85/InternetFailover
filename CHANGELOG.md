@@ -15,6 +15,7 @@ All notable changes to InternetFailover will be documented in this file.
 - Switched internet connectivity checks from ICMP to TCP on port `443`.
 - Removed the dependency on `ping.exe`.
 - Replaced `PingRequests` with `TcpRequests` in session statistics.
+- Changed the default BACKUP check interval from 60 to 20 seconds.
 
 ## [1.0.1] - 2026-12-12
 

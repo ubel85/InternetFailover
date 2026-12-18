@@ -93,7 +93,7 @@ The configuration file is located at `%ProgramFiles%\InternetFailover\config.psd
 | `TcpPort` | `443` | 1–65535 |
 | `TcpTimeout` | 1500 ms | 500–5000 ms |
 | `PrimaryCheckInterval` | 10 s | 5–120 s |
-| `BackupCheckInterval` | 60 s | 5–120 s |
+| `BackupCheckInterval` | 20 s | 5–120 s |
 | `FailureThreshold` | 3 | 1–5 |
 | `SuccessThreshold` | 2 | 1–5 |
 
@@ -117,7 +117,7 @@ The primary adapter is identified by its GUID, and its IPv4 address and interfac
 | Parameter | PRIMARY | BACKUP |
 |---|---:|---:|
 | Primary adapter metric | 1 | 9999 |
-| Check interval (default) | 10 seconds | 60 seconds |
+| Check interval (default) | 10 seconds | 20 seconds |
 | Consecutive checks required (default) | 3 failures | 2 successes |
 
 ### Failover and Failback

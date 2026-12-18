@@ -63,7 +63,7 @@ $ConfigDefinitions = [ordered]@{
         Allowed = '5-120'
     }
     BackupCheckInterval = @{
-        Default = 60
+        Default = 20
         Type = 'Integer'
         Min = 5
         Max = 120
