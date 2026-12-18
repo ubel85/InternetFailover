@@ -170,6 +170,175 @@ $script:LastStatisticsSave = $null
 
 # -------------------- CONFIG FUNCTIONS ------------------------
 
+function Test-ConfigIPv4Address {
+    param(
+        [object]$Value
+    )
+
+    if ($Value -isnot [string]) {
+        return $false
+    }
+
+    if ($Value -notmatch '^(?<A>0|[1-9][0-9]{0,2})\.(?<B>0|[1-9][0-9]{0,2})\.(?<C>0|[1-9][0-9]{0,2})\.(?<D>0|[1-9][0-9]{0,2})$') {
+        return $false
+    }
+
+    $Octets = @(
+        [int]$Matches.A
+        [int]$Matches.B
+        [int]$Matches.C
+        [int]$Matches.D
+    )
+
+    if ($Octets | Where-Object { $_ -gt 255 }) {
+        return $false
+    }
+
+    if ($Value -eq '0.0.0.0' -or
+        $Octets[0] -eq 127 -or
+        ($Octets[0] -ge 224 -and $Octets[0] -le 239) -or
+        $Value -eq '255.255.255.255') {
+        return $false
+    }
+
+    return $true
+}
+
+function Test-ConfigIPv4List {
+    param(
+        [object]$Value,
+        [hashtable]$Definition
+    )
+
+    if ($Value -isnot [array]) {
+        return $false
+    }
+
+    if ($Value.Count -lt $Definition.MinCount -or
+        $Value.Count -gt $Definition.MaxCount) {
+        return $false
+    }
+
+    foreach ($Address in $Value) {
+        if (-not (Test-ConfigIPv4Address -Value $Address)) {
+            return $false
+        }
+    }
+
+    if ($Definition.Unique) {
+        $UniqueAddresses = @($Value | Select-Object -Unique)
+        if ($UniqueAddresses.Count -ne $Value.Count) {
+            return $false
+        }
+    }
+
+    return $true
+}
+
+function Test-ConfigIntegerValue {
+    param(
+        [object]$Value,
+        [hashtable]$Definition
+    )
+
+    if ($Value -isnot [byte] -and
+        $Value -isnot [sbyte] -and
+        $Value -isnot [int16] -and
+        $Value -isnot [uint16] -and
+        $Value -isnot [int32] -and
+        $Value -isnot [uint32] -and
+        $Value -isnot [int64] -and
+        $Value -isnot [uint64]) {
+        return $false
+    }
+
+    if ($Value -lt $Definition.Min -or
+        $Value -gt $Definition.Max) {
+        return $false
+    }
+
+    return $true
+}
+
+function Import-ConfigSettings {
+    $ConfigSource = 'defaults (config.psd1 missing)'
+    $LoadedConfig = $null
+
+    if (Test-Path -LiteralPath $ConfigFilePath -PathType Leaf) {
+        try {
+            $LoadedConfig = Import-PowerShellDataFile `
+                -Path $ConfigFilePath `
+                -ErrorAction Stop
+
+            if ($LoadedConfig -isnot [System.Collections.IDictionary]) {
+                throw 'The configuration root must be a hashtable.'
+            }
+
+            $ConfigSource = 'config.psd1'
+        }
+        catch {
+            Write-Warning "Could not read config file; using all defaults. $($_.Exception.Message)"
+            $LoadedConfig = $null
+            $ConfigSource = 'defaults (invalid config.psd1)'
+        }
+    }
+
+    if ($null -ne $LoadedConfig) {
+        foreach ($Name in $LoadedConfig.Keys) {
+            if (-not $ConfigDefinitions.Contains($Name)) {
+                Write-Warning "Unknown configuration key '$Name'; ignoring it."
+            }
+        }
+
+        foreach ($Name in $ConfigDefinitions.Keys) {
+            if (-not $LoadedConfig.Contains($Name)) {
+                continue
+            }
+
+            $Definition = $ConfigDefinitions[$Name]
+            $Value = $LoadedConfig[$Name]
+
+            if ($Definition.Type -eq 'Integer') {
+                $IsValid = Test-ConfigIntegerValue `
+                    -Value $Value `
+                    -Definition $Definition
+            }
+            else {
+                $IsValid = Test-ConfigIPv4List `
+                    -Value $Value `
+                    -Definition $Definition
+            }
+
+            if (-not $IsValid) {
+                if ($Definition.Type -eq 'IPv4List') {
+                    $DefaultText = $Definition.Default -join ', '
+                }
+                else {
+                    $DefaultText = [string]$Definition.Default
+                }
+
+                Write-Warning "Invalid value for '$Name'; using default $DefaultText."
+                continue
+            }
+
+            Set-Variable -Name $Name -Value $Value -Scope Script
+        }
+    }
+
+    Write-Log "Configuration source: $ConfigSource"
+
+    foreach ($Name in $ConfigDefinitions.Keys) {
+        $Definition = $ConfigDefinitions[$Name]
+        $EffectiveValue = (Get-Variable -Name $Name -Scope Script).Value
+
+        if ($Definition.Type -eq 'IPv4List') {
+            $EffectiveValue = @($EffectiveValue) -join ', '
+        }
+
+        Write-Log "Effective configuration: ${Name}=$EffectiveValue"
+    }
+}
+
 function Ensure-ConfigFile {
     if (Test-Path -LiteralPath $ConfigFilePath -PathType Leaf) {
         return $true
@@ -2426,6 +2595,8 @@ try {
     }
 
     $LogInitialized = $true
+
+    Import-ConfigSettings
 
     $script:StartTime = Get-Date
 
