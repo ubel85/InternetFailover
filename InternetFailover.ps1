@@ -277,7 +277,7 @@ function Import-ConfigSettings {
             $ConfigSource = 'config.psd1'
         }
         catch {
-            Write-Warning "Could not read config file; using all defaults. $($_.Exception.Message)"
+            Write-Log "Could not read config file; using all defaults. $($_.Exception.Message)" "WARNING"
             $LoadedConfig = $null
             $ConfigSource = 'defaults (invalid config.psd1)'
         }
@@ -286,7 +286,7 @@ function Import-ConfigSettings {
     if ($null -ne $LoadedConfig) {
         foreach ($Name in $LoadedConfig.Keys) {
             if (-not $ConfigDefinitions.Contains($Name)) {
-                Write-Warning "Unknown configuration key '$Name'; ignoring it."
+                Write-Log "Unknown configuration key '$Name'; ignoring it." "WARNING"
             }
         }
 
@@ -317,7 +317,7 @@ function Import-ConfigSettings {
                     $DefaultText = [string]$Definition.Default
                 }
 
-                Write-Warning "Invalid value for '$Name'; using default $DefaultText."
+                Write-Log "Invalid value for '$Name'; using default $DefaultText." "WARNING"
                 continue
             }
 
