@@ -8,6 +8,7 @@ All notable changes to InternetFailover will be documented in this file.
 
 - Added a monitoring status option to the launcher to display the monitoring state, installed version, process ID, current mode, primary adapter details, and session runtime.
 - Added a restart monitoring option to the launcher to start or restart monitoring without reinstalling the utility.
+- Added optional `config.psd1` settings for connectivity checks and failover timing, with validation and a `[C] Config` launcher option.
 
 ### Changed
 
