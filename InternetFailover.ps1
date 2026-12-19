@@ -93,6 +93,7 @@ foreach ($name in $ConfigDefinitions.Keys) {
 }
 
 $AdapterRetryInterval = 5
+$ShutdownMargin = 15000
 
 # Process synchronization
 $MutexName = "Global\InternetFailoverMutex"
@@ -1689,7 +1690,9 @@ function Enter-MaintenanceMutex {
 
             try {
                 $null = $StopEvent.Set()
-                $Owned = Enter-Mutex -Mutex $OperationMutex -Timeout 10000
+
+                $ShutdownTimeout = ($ConfigDefinitions.TestHosts.MaxCount * $ConfigDefinitions.TcpTimeout.Max) + $ShutdownMargin
+                $Owned = Enter-Mutex -Mutex $OperationMutex -Timeout $ShutdownTimeout
             }
             finally {
                 $StopEvent.Dispose()
