@@ -2491,7 +2491,7 @@ function Invoke-BackupMode {
 
 # -------------------- PARAMETER DISPATCH ----------------------
 
-if (@($Install, $Uninstall, $Status, $Restart).Where({ $_ }).Count -gt 1) {
+if (@($Install, $Uninstall, $Status, $Restart, $Config).Where({ $_ }).Count -gt 1) {
     Write-Host 'Specify only one maintenance parameter.' -ForegroundColor Red
     exit 1
 }

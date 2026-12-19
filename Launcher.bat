@@ -59,6 +59,10 @@ goto run
 :config
 set "ACTION=-Config"
 call :invoke
+if errorlevel 1 (
+    echo.
+    pause
+)
 goto menu
 
 :logs
